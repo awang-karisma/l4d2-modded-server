@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestRequestGuards(t *testing.T) {
@@ -199,50 +198,141 @@ func TestVPKDirectoryAndModToggle(t *testing.T) {
 	}
 }
 
-func TestA2SChallenge(t *testing.T) {
-	listener, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+func TestRCONQuery(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	if err := listener.SetDeadline(time.Now().Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	answer := make(chan error, 1)
+
+	const testPassword = "test-rcon-password"
+	serverErr := make(chan error, 1)
+
 	go func() {
-		var data [128]byte
-		n, peer, err := listener.ReadFromUDP(data[:])
+		conn, err := listener.Accept()
 		if err != nil {
-			answer <- err
+			serverErr <- err
 			return
 		}
-		request := string(data[:n])
-		challenge := "abcd"
-		if _, err = listener.WriteToUDP([]byte("\xff\xff\xff\xffA"+challenge), peer); err != nil {
-			answer <- err
-			return
-		}
-		n, peer, err = listener.ReadFromUDP(data[:])
+		defer conn.Close()
+
+		id, pType, body, err := readRCONPacket(conn)
 		if err != nil {
-			answer <- err
+			serverErr <- err
 			return
 		}
-		if request != "\xff\xff\xff\xffTSource Engine Query\x00" || string(data[:n]) != request+challenge {
-			answer <- errors.New("invalid A2S request or challenge exchange")
+		if pType != rconAuth || body != testPassword {
+			serverErr <- errors.New("unexpected auth packet")
 			return
 		}
-		_, err = listener.WriteToUDP([]byte("\xff\xff\xff\xffI\x11Test server\x00c1m1_hotel\x00left4dead2\x00L4D2\x00\x00\x00\x03\x08\x00dl\x00\x01version\x00"), peer)
-		answer <- err
+
+		// SRCDS quirk: send empty type 0 packet before type 2 auth response
+		if err := writeRCONPacket(conn, id, rconResponseVal, ""); err != nil {
+			serverErr <- err
+			return
+		}
+		if err := writeRCONPacket(conn, id, rconAuthResponse, ""); err != nil {
+			serverErr <- err
+			return
+		}
+
+		cmdID, cmdType, cmdBody, err := readRCONPacket(conn)
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		if cmdType != rconExecCommand || cmdBody != "status" {
+			serverErr <- errors.New("unexpected exec packet")
+			return
+		}
+
+		statusReply := "hostname: Mock L4D2 Server\n" +
+			"version : 2.2.4.3 8417 secure (unknown)\n" +
+			"udp/ip  : 127.0.0.1:27015 [ public same ]\n" +
+			"map     : c2m1_highway\n" +
+			"players : 3 humans, 1 bot (8 max)\n"
+		if err := writeRCONPacket(conn, cmdID, rconResponseVal, statusReply); err != nil {
+			serverErr <- err
+			return
+		}
+		serverErr <- nil
 	}()
-	info := queryServer(context.Background(), listener.LocalAddr().String())
-	if err := <-answer; err != nil {
-		t.Fatal(err)
+
+	info := queryRCON(context.Background(), listener.Addr().String(), testPassword)
+	if err := <-serverErr; err != nil {
+		t.Fatalf("mock server error: %v", err)
 	}
-	if !info.Reachable || info.Players != 3 || info.MaxPlayers != 8 || info.Map != "c1m1_hotel" || info.ServerName != "Test server" {
+	if !info.Reachable || info.Players != 4 || info.MaxPlayers != 8 || info.Map != "c2m1_highway" || info.ServerName != "Mock L4D2 Server" {
 		t.Fatalf("invalid info: %+v", info)
 	}
-	if parseInfo([]byte("I\x11bad data")).Reachable {
-		t.Fatal("accepted a malformed A2S response")
+
+	// Test failed auth (id == -1)
+	failListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer failListener.Close()
+	go func() {
+		conn, err := failListener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _, _, _ = readRCONPacket(conn)
+		_ = writeRCONPacket(conn, -1, rconAuthResponse, "")
+	}()
+	if failInfo := queryRCON(context.Background(), failListener.Addr().String(), "wrong-password"); failInfo.Reachable {
+		t.Fatal("expected query to be unreachable on failed auth")
+	}
+
+	// Empty password should not query
+	if emptyInfo := queryRCON(context.Background(), listener.Addr().String(), ""); emptyInfo.Reachable {
+		t.Fatal("expected query to be unreachable with empty password")
+	}
+
+	// Malformed status should not be reachable
+	if parseStatus("bad data").Reachable {
+		t.Fatal("accepted malformed status response")
+	}
+	if parseStatus("hostname: S\nplayers: 1 humans, 0 bots (8 max)").Reachable {
+		t.Fatal("accepted status without map")
+	}
+	if parseStatus("map: c1m1_hotel\nplayers: 1 humans, 0 bots (8 max)").Reachable {
+		t.Fatal("accepted status without hostname")
+	}
+
+	// Singular humans/bots and zero players
+	singular := parseStatus("hostname: Single\r\nmap: c2m1_highway\r\nplayers: 1 human, 1 bot (4 max)\r\n")
+	if !singular.Reachable || singular.Players != 2 || singular.MaxPlayers != 4 || singular.ServerName != "Single" || singular.Map != "c2m1_highway" {
+		t.Fatalf("unexpected singular parse: %+v", singular)
+	}
+	zero := parseStatus("hostname: Zero\nmap: c5m1_waterfront\nplayers: 0 humans, 0 bots (16 max)\n")
+	if !zero.Reachable || zero.Players != 0 || zero.MaxPlayers != 16 {
+		t.Fatalf("unexpected zero parse: %+v", zero)
+	}
+}
+
+func TestSupervisorRCONPasswordGeneration(t *testing.T) {
+	t.Setenv("RCON_PASSWORD", "")
+	s := newSupervisor(launchConfig{}, nil)
+	if len(s.rconPassword) != 32 {
+		t.Fatalf("expected 32-character rcon password, got %d chars: %q", len(s.rconPassword), s.rconPassword)
+	}
+	for _, ch := range s.rconPassword {
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) {
+			t.Fatalf("expected hex characters [0-9a-f], got %c in %s", ch, s.rconPassword)
+		}
+	}
+	initial := s.rconPassword
+	s.initRCONPassword()
+	if s.rconPassword != initial {
+		t.Fatal("initRCONPassword re-generated already initialized password")
+	}
+
+	t.Setenv("RCON_PASSWORD", "custom-env-password")
+	sEnv := newSupervisor(launchConfig{}, nil)
+	if sEnv.rconPassword != "custom-env-password" {
+		t.Fatalf("expected custom-env-password, got %q", sEnv.rconPassword)
 	}
 }
 

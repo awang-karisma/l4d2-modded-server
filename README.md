@@ -110,7 +110,7 @@ On first initialization only, the database seeds built-in CVar defaults, overrid
 
 **Save desired** only stores edits. **Push saved** sets each saved value and compares the bridge's actual readback; failures and mismatches can leave a partial push. **Pull live** reads all saved names and changes the database atomically only when every read succeeds. Live values are last confirmed readbacks, not continuously polled state. The bridge reports missing/restricted CVars and timeouts rather than assuming success; a missing plugin cannot synchronize settings. If SourceMod or the bridge plugin is absent, the configuration bridge remains unavailable. `l4d2-panel` runs `srcds_linux` on a private PTY with echo disabled so console output is line-buffered rather than block-buffered.
 
-`RCON_PASSWORD` and `SV_PASSWORD`, when present, are sent separately from the environment on bridge readiness and are never stored in SQLite, sent to logs, or returned by the configuration API; they cannot be read back through the bridge. Protect the environment and game server itself, and do not put secrets in non-secret settings or startup files. The bridge accepts only allowlisted names and UTF-8 values up to 127 bytes without control characters, encoded as hex rather than interpolated into console commands. Server console output is not a secure transport against other server-side plugins or administrators.
+`RCON_PASSWORD` (or an auto-generated internal random password if unset) and `SV_PASSWORD`, when present, are sent separately from the environment on bridge readiness and are never stored in SQLite, sent to logs, or returned by the configuration API; they cannot be read back through the bridge. Protect the environment and game server itself, and do not put secrets in non-secret settings or startup files. The bridge accepts only allowlisted names and UTF-8 values up to 127 bytes without control characters, encoded as hex rather than interpolated into console commands. Server console output is not a secure transport against other server-side plugins or administrators.
 
 Treat `sv_pure` as startup-only: configure it in `config/server.cfg` before starting the server. It is not managed by the dashboard or SourceMod runtime bridge.
 
@@ -136,6 +136,7 @@ SM_ADMINS=STEAM_1:0:12345678,[U:1:24691356]
 
 - **Why `docker attach` does not send console commands:** `l4d2-panel` (Go) runs as `PID 1` and directly executes `srcds_linux` (working directory `/server`) over pipes. Container `stdin` is not wired as an interactive TTY to `srcds_linux`.
 - **Viewing console output:** `srcds_linux` stdout/stderr is captured into the dashboard's read-only **Game console** on the **Server** tab (`docker compose logs -f l4d2` shows `l4d2-panel` process logs, and in-game log files are stored separately in the `l4d2_logs` volume at `/server/left4dead2/logs`).
+- **Server status queries:** `l4d2-panel` queries game server status (hostname, map, player counts) solely via Source RCON over TCP (`127.0.0.1:${PORT:-27015}`). If `RCON_PASSWORD` is unset in `.env`, a random 16-byte hex password is generated internally for supervisor queries.
 - **Running `sm plugins list` / admin commands:** Set a strong `RCON_PASSWORD` in `.env`, then connect via in-game developer console or an authenticated RCON client over TCP `27015`:
   ```text
   rcon_password <your_password>

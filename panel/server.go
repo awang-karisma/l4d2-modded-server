@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -127,6 +128,28 @@ type supervisor struct {
 	child            *gameProcess
 	state, lastError string
 	query            queryInfo
+	rconPassword     string
+}
+
+func newSupervisor(launch launchConfig, stats *statsStore) *supervisor {
+	s := &supervisor{launch: launch, stats: stats, state: "stopped"}
+	s.initRCONPassword()
+	return s
+}
+
+func (s *supervisor) initRCONPassword() {
+	if s.rconPassword != "" {
+		return
+	}
+	if pass := os.Getenv("RCON_PASSWORD"); pass != "" {
+		s.rconPassword = pass
+		return
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(fmt.Errorf("generate rcon password: %w", err))
+	}
+	s.rconPassword = hex.EncodeToString(b[:])
 }
 
 func (s *supervisor) start() error {
@@ -135,6 +158,7 @@ func (s *supervisor) start() error {
 	if s.child != nil {
 		return errRunning
 	}
+	s.initRCONPassword()
 	if err := s.launch.prepare(&s.logs); err != nil {
 		return s.failStart(fmt.Errorf("prepare game files: %w", err))
 	}
@@ -145,10 +169,11 @@ func (s *supervisor) start() error {
 	defer slave.Close()
 	child := &gameProcess{console: master, consoleFD: masterFD, done: make(chan struct{}), started: time.Now(), bridge: &configBridge{}}
 	out := &console{logs: &s.logs, stats: s.stats, supervisor: s, child: child, line: make([]byte, 0, lineLimit)}
-	for _, key := range []string{"RCON_PASSWORD", "SV_PASSWORD"} {
-		if secret := os.Getenv(key); secret != "" {
-			out.secrets = append(out.secrets, secret, hex.EncodeToString([]byte(secret)))
-		}
+	if s.rconPassword != "" {
+		out.secrets = append(out.secrets, s.rconPassword, hex.EncodeToString([]byte(s.rconPassword)))
+	}
+	if secret := os.Getenv("SV_PASSWORD"); secret != "" {
+		out.secrets = append(out.secrets, secret, hex.EncodeToString([]byte(secret)))
 	}
 	s.query = queryInfo{}
 	cmd := exec.Command(s.launch.binary, s.launch.args()...)
@@ -164,6 +189,9 @@ func (s *supervisor) start() error {
 	if err := cmd.Start(); err != nil {
 		master.Close()
 		return s.failStart(err)
+	}
+	if s.rconPassword != "" {
+		_ = child.write("rcon_password " + s.rconPassword)
 	}
 	child.cmd = cmd
 	s.child = child

@@ -325,17 +325,22 @@ func (s *supervisor) applyConfig(child *gameProcess) {
 	if err == nil {
 		err = s.pushValues(child, values)
 	}
-	for name, key := range map[string]string{"rcon_password": "RCON_PASSWORD", "sv_password": "SV_PASSWORD"} {
-		if value, ok := os.LookupEnv(key); ok {
-			if !validConfigValue(value) {
-				if err == nil {
-					err = fmt.Errorf("invalid %s environment value", key)
-				}
-				continue
+	if s.rconPassword != "" {
+		if !validConfigValue(s.rconPassword) {
+			if err == nil {
+				err = errors.New("invalid rcon_password value")
 			}
-			if _, e := s.configCommand(child, "set", name, value); e != nil && err == nil {
-				err = e
+		} else if _, e := s.configCommand(child, "set", "rcon_password", s.rconPassword); e != nil && err == nil {
+			err = e
+		}
+	}
+	if value, ok := os.LookupEnv("SV_PASSWORD"); ok {
+		if !validConfigValue(value) {
+			if err == nil {
+				err = errors.New("invalid SV_PASSWORD environment value")
 			}
+		} else if _, e := s.configCommand(child, "set", "sv_password", value); e != nil && err == nil {
+			err = e
 		}
 	}
 	b.mu.Lock()

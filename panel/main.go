@@ -47,7 +47,7 @@ func run() (result error) {
 	if err := initConfig(stats.db); err != nil {
 		return fmt.Errorf("initialize desired configuration: %w", err)
 	}
-	game := &supervisor{launch: launch, stats: stats, state: "stopped"}
+	game := newSupervisor(launch, stats)
 	p := &panel{
 		game: game, stats: stats,
 		gameDir: launch.gameDir,
@@ -60,7 +60,7 @@ func run() (result error) {
 		}
 	}
 	p.startWorkshopWorker()
-	go game.pollQuery(ctx, queryTargets(launch.bindIP, launch.port))
+	go game.pollQuery(ctx, "127.0.0.1:"+launch.port)
 	httpServer := &http.Server{
 		Handler:           p.handler(os.Getenv("PANEL_PASSWORD")),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
