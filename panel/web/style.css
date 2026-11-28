@@ -121,6 +121,16 @@ main { min-width: 0; padding: 2.3rem 0 3.25rem 2.5rem; }
 .workshop-items [data-tone="live"] { color: var(--green); }
 .workshop-items [data-tone="error"] { color: var(--alert); }
 .workshop .apply-strip { margin: .75rem 0 0; }
+.ledger li.workshop-job { grid-template-columns: 2.5rem minmax(0, 1fr); align-items: start; }
+.workshop-job details { min-width: 0; }
+.workshop-job summary { cursor: pointer; overflow-wrap: anywhere; }
+.workshop-job summary strong { display: inline; margin-right: .7rem; }
+.workshop-job summary .annotation { display: inline; }
+.workshop-progress-label { display: grid; gap: .3rem; margin: .7rem 0; overflow-wrap: anywhere; }
+.workshop-progress-label progress { width: 100%; accent-color: var(--amber); }
+.workshop-error { color: var(--alert); overflow-wrap: anywhere; margin-top: .5rem; }
+.workshop-results { margin-top: .7rem; }
+.workshop-controls { flex-wrap: wrap; }
 
 .ledger-toolbar {
   display: flex; align-items: center; flex-wrap: wrap; gap: .55rem .8rem;
@@ -146,6 +156,30 @@ main { min-width: 0; padding: 2.3rem 0 3.25rem 2.5rem; }
 .apply-strip strong { color: var(--amber-light); }
 .apply-strip p { color: var(--muted); font-size: .88rem; }
 .apply-strip button { flex-shrink: 0; }
+.config-summary { display: flex; justify-content: space-between; align-items: start; gap: 1rem; border-top: 1px solid var(--edge); padding: 1rem 0; }
+.config-summary h2 { font: 700 1.6rem/1.05 var(--display); }
+.config-summary p, .config-actions p { color: var(--muted); font-size: .88rem; margin-top: .35rem; max-width: 60ch; }
+.config-summary .config-bridge { flex: none; margin: 0; color: var(--amber-light); text-align: right; overflow-wrap: anywhere; }
+.config-summary .config-bridge[data-tone="live"] { color: var(--green); }
+.config-summary .config-bridge[data-tone="error"] { color: var(--alert); }
+.config-table-heading, .config-row { display: grid; grid-template-columns: minmax(9rem, 1fr) minmax(10rem, 1.25fr) minmax(8rem, 1fr); gap: 1rem; align-items: center; }
+.config-table-heading { padding: .65rem 0; border-bottom: 1px solid var(--edge); color: var(--muted); font-size: .76rem; font-weight: 600; }
+.config-row { padding: .65rem 0; border-bottom: 1px solid var(--rule); }
+.config-row label { font-weight: 600; overflow-wrap: anywhere; }
+.config-row input { min-width: 0; width: 100%; padding: .55rem .65rem; color: var(--text); background: var(--inset); border: 1px solid var(--edge); }
+.config-live { color: var(--muted); font: .8rem/1.45 var(--data); overflow-wrap: anywhere; }
+.config-actions { display: flex; align-items: start; justify-content: space-between; gap: 1rem; padding-top: 1rem; }
+.config-actions .actions { margin-top: 0; justify-content: flex-end; }
+@media (max-width: 50rem) {
+  .config-summary, .config-actions { flex-direction: column; }
+  .config-summary .config-bridge { text-align: left; }
+  .config-actions .actions { justify-content: flex-start; }
+}
+@media (max-width: 37rem) {
+  .config-table-heading { display: none; }
+  .config-row { grid-template-columns: minmax(0, 1fr); gap: .3rem; padding: .8rem 0; }
+  .config-live::before { content: 'Live: '; }
+}
 .rank-scroll { overflow: auto; scrollbar-color: var(--edge) var(--inset); border-block: 1px solid var(--edge); }
 .rank-hint { display: none; color: var(--muted); font-size: .82rem; margin-bottom: .45rem; }
 #dropped { margin-bottom: .75rem; }

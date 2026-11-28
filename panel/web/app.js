@@ -2,7 +2,7 @@
 
 const byId = id => document.getElementById(id);
 const nav = [...document.querySelectorAll('[data-view]')];
-const sections = ['server', 'maps', 'mods', 'rankings'];
+const sections = ['server', 'maps', 'mods', 'rankings', 'config'];
 const inflight = new Map();
 const data = {};
 const errors = {};
@@ -11,11 +11,20 @@ const ledgerIndex = n => String(n).padStart(2, '0');
 let view;
 let busy = false;
 let workshopSubmitting = false;
+let workshopSource;
+let workshopConnection = 'connecting';
 let renderedWorkshop;
+let knownWorkshopJobs = new Set();
+let seenWorkshopInstalls = new Set();
 let renderedMaps = '';
 let renderedMods;
 let renderedRankings;
 let renderedLogs = '';
+let configBusy = false;
+let configDraft = null;
+let configSaved = {};
+let configEdited = new Set();
+const configNames = ['hostname', 'sv_region', 'sv_steamgroup', 'sv_steamgroup_exclusive', 'z_difficulty', 'sv_gametypes', 'sv_consistency', 'sv_pure', 'sv_allow_lobby_connect_only', 'sv_cheats', 'sv_alltalk', 'sv_voiceenable', 'sv_logbans', 'sv_logecho', 'sv_logfile', 'sv_log_onefile'];
 
 function node(tag, value, className) {
   const el = document.createElement(tag);
@@ -40,7 +49,7 @@ async function api(endpoint, body) {
   const post = body !== undefined;
   const response = await fetch(`/api/${endpoint}`, {
     credentials: 'same-origin',
-    signal: AbortSignal.timeout(post ? 19000 : 6000),
+    signal: AbortSignal.timeout(post ? (endpoint.startsWith('config/') ? 45000 : 19000) : 6000),
     ...(post ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
   });
   if (response.status === 204) return;
@@ -97,7 +106,6 @@ function showView() {
   }
   document.title = `${view[0].toUpperCase()}${view.slice(1)} / Field Ledger`;
   load(view === 'server' ? 'logs' : view);
-  if (view === 'maps') load('workshop');
 }
 
 function uptime(seconds) {
@@ -126,12 +134,19 @@ function updateButtons() {
   }
   for (const el of byId('mod-list').querySelectorAll('button')) el.disabled = busy || Boolean(errors.mods);
   const canApply = !busy && !errors.mods && ['running', 'stopped', 'crashed'].includes(state);
-  byId('apply-restart').disabled = !canApply;
-  byId('workshop-restart').disabled = !canApply;
+  const queueActive = (data.workshop?.jobs || []).some(job => ['queued', 'running'].includes(job.state));
+  byId('apply-restart').disabled = !canApply || queueActive;
+  byId('workshop-restart').disabled = !canApply || queueActive;
   text('workshop-restart', running() ? 'Apply & restart' : 'Apply & start');
-  byId('workshop-submit').disabled = workshopSubmitting || inflight.has('workshop') || !data.workshop || Boolean(errors.workshop) || data.workshop.state === 'running';
-  byId('workshop-url').readOnly = workshopSubmitting || data.workshop?.state === 'running';
-  for (const el of document.querySelectorAll('[data-refresh]')) el.disabled = inflight.has(el.dataset.refresh);
+  byId('workshop-submit').disabled = workshopSubmitting;
+  byId('workshop-url').readOnly = workshopSubmitting;
+  const configReady = Boolean(data.config) && !errors.config && !configBusy && !inflight.has('config');
+  const bridgeReady = configReady && ['ready', 'error'].includes(data.config.bridge);
+  byId('config-save').disabled = !configReady || !configEdited.size;
+  byId('config-push').disabled = !bridgeReady;
+  byId('config-pull').disabled = !bridgeReady;
+  byId('config-form').querySelectorAll('input').forEach(input => { input.disabled = !configReady; });
+  for (const el of document.querySelectorAll('[data-refresh]')) el.disabled = inflight.has(el.dataset.refresh) || (el.dataset.refresh === 'config' && configBusy);
 }
 
 function renderStatus() {
@@ -291,73 +306,226 @@ function renderRankings() {
 }
 
 function renderWorkshopApply() {
-  const job = data.workshop;
-  byId('apply-workshop').hidden = !data.mods?.pending_restart || job?.state === 'running' || !job?.items.some(item => item.status === 'installed');
+  const jobs = data.workshop?.jobs || [];
+  byId('apply-workshop').hidden = !data.mods?.pending_restart || !jobs.some(job => job.items.some(item => item.status === 'installed'));
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${number.format(bytes)} B`;
+  const units = ['KiB', 'MiB', 'GiB', 'TiB'];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+  return `${number.format(Math.round(value * 10) / 10)} ${units[unit]}`;
+}
+
+const workshopJobKey = job => JSON.stringify([job.id, job.workshop_id]);
+
+function updateWorkshopProgress(container, current) {
+  const label = container.matches('.workshop-progress-label') ? container : container.querySelector('.workshop-progress-label');
+  const progress = label.querySelector('progress');
+  progress.max = current.total_bytes > 0 ? current.total_bytes : 1;
+  if (current.total_bytes > 0) progress.value = Math.min(current.downloaded_bytes, current.total_bytes);
+  else progress.removeAttribute('value');
+  const amount = current.total_bytes > 0 ? `${formatBytes(current.downloaded_bytes)} / ${formatBytes(current.total_bytes)} (${Math.min(100, Math.floor(current.downloaded_bytes / current.total_bytes * 100))}%)` : `${formatBytes(current.downloaded_bytes)} downloaded`;
+  label.querySelector('.annotation').textContent = amount;
+}
+
+function connectWorkshop() {
+  if (workshopSource) return;
+  workshopConnection = 'connecting';
+  renderWorkshop();
+  const source = new EventSource('/api/workshop/events');
+  workshopSource = source;
+  source.addEventListener('open', () => {
+    workshopConnection = 'connected';
+    knownWorkshopJobs.clear();
+    seenWorkshopInstalls.clear();
+    renderWorkshop();
+  });
+  source.addEventListener('error', () => { workshopConnection = 'reconnecting'; renderWorkshop(); });
+  source.addEventListener('snapshot', event => {
+    try {
+      data.workshop = JSON.parse(event.data);
+      let installed = false;
+      const currentJobs = new Set(data.workshop.jobs.map(workshopJobKey));
+      knownWorkshopJobs = new Set([...knownWorkshopJobs].filter(key => currentJobs.has(key)));
+      const currentInstalls = new Set();
+      for (const job of data.workshop.jobs) {
+        for (const item of job.items) {
+          if (item.status !== 'installed') continue;
+          const key = JSON.stringify([job.id, job.workshop_id, item.id]);
+          currentInstalls.add(key);
+          if (!seenWorkshopInstalls.has(key)) installed = true;
+        }
+      }
+      seenWorkshopInstalls = currentInstalls;
+      if (installed) refresh('mods');
+      renderWorkshop();
+      knownWorkshopJobs = currentJobs;
+      updateButtons();
+    } catch (error) {
+      message('workshop-feedback', 'Could not read a Workshop queue update.', 'error');
+    }
+  });
 }
 
 function renderWorkshop() {
-  const job = data.workshop;
-  const error = errors.workshop;
-  const phases = { running: 'Installing', complete: 'Install complete', partial: 'Install partially complete', failed: 'Install failed' };
-  const tone = error || job?.state === 'failed' ? 'error' : ['running', 'partial'].includes(job?.state) ? 'wait' : '';
-  let summary = '';
-  if (error) summary = `Workshop status unavailable: ${error} Retrying automatically.`;
-  else if (!job) summary = 'Checking Workshop status\u2026';
-  else if (job.state === 'running' && !job.total) summary = 'Reading the Workshop item or collection\u2026';
-  else if (job.state !== 'idle') {
-    summary = `${phases[job.state]}.`;
-    if (job.total) summary += ` ${job.finished} of ${job.total} items processed.`;
-    if (job.error) summary += ` ${job.error}`;
-  }
-  message('workshop-status', summary, tone);
+  const jobs = data.workshop?.jobs || [];
+  const active = jobs.filter(job => job.state === 'running').length;
+  const queued = jobs.filter(job => job.state === 'queued').length;
+  const connection = workshopConnection === 'connected' ? '' : workshopConnection === 'reconnecting' ? 'Disconnected; reconnecting automatically. ' : 'Connecting to Workshop queue. ';
+  message('workshop-status', `${connection}${active} running / ${queued} queued / ${jobs.length - active - queued} recent`, workshopConnection === 'connected' ? '' : 'wait');
   renderWorkshopApply();
-  const key = JSON.stringify(job);
-  if (key === renderedWorkshop) return;
+  const list = byId('workshop-items');
+  const open = new Set([...list.querySelectorAll('details[open]')].map(el => el.dataset.job));
+  const focused = document.activeElement?.closest('summary')?.parentElement?.dataset.job;
+  const key = JSON.stringify(jobs.map(job => ({ ...job, current: job.current && { id: job.current.id, title: job.current.title } })));
+  if (key === renderedWorkshop) {
+    const details = new Map([...list.querySelectorAll('details[data-job]')].map(el => [el.dataset.job, el]));
+    for (const job of jobs) {
+      if (job.current) updateWorkshopProgress(details.get(workshopJobKey(job)), job.current);
+    }
+    return;
+  }
   renderedWorkshop = key;
   const fragment = document.createDocumentFragment();
+  const states = { queued: 'Queued', running: 'Running', complete: 'Complete', partial: 'Partial', failed: 'Failed' };
   const statuses = { installed: ['Installed', 'live'], skipped: ['Skipped', ''], failed: ['Failed', 'error'] };
-  for (const [index, item] of (job?.items || []).entries()) {
-    const label = `Workshop item ${item.id}`;
-    const detail = item.title ? `${label}${item.message ? ` / ${item.message}` : ''}` : (item.message || '');
-    const row = ledgerRow(index, item.title || label, detail);
-    const [status, stateTone] = statuses[item.status];
-    const badge = node('span', status, 'annotation');
-    badge.dataset.tone = stateTone;
-    row.append(badge);
+  for (const [index, job] of jobs.entries()) {
+    const row = node('li', undefined, 'workshop-job');
+    row.append(node('span', ledgerIndex(index + 1), 'annotation'));
+    const details = node('details');
+    const jobKey = workshopJobKey(job);
+    details.dataset.job = jobKey;
+    details.open = open.has(jobKey) || !knownWorkshopJobs.has(jobKey);
+    knownWorkshopJobs.add(jobKey);
+    const summary = node('summary');
+    summary.append(node('strong', `Workshop ${job.workshop_id}`));
+    summary.append(node('span', `${states[job.state] || job.state}${job.total ? ` / ${job.finished} of ${job.total} items processed` : ''}`, 'annotation'));
+    details.append(summary);
+    if (job.error) details.append(node('p', job.error, 'workshop-error'));
+    if (job.current) {
+      const current = job.current;
+      const label = node('label', `Downloading ${current.title || `Workshop item ${current.id}`}`, 'workshop-progress-label');
+      label.append(node('progress'), node('span', '', 'annotation'));
+      updateWorkshopProgress(label, current);
+      details.append(label);
+    } else if (job.state === 'running') details.append(node('p', 'Reading Workshop item or collection…', 'annotation'));
+    const results = node('ul', undefined, 'ledger workshop-results');
+    for (const [itemIndex, item] of job.items.entries()) {
+      const label = `Workshop item ${item.id}`;
+      const detail = item.title ? `${label}${item.message ? ` / ${item.message}` : ''}` : (item.message || '');
+      const result = ledgerRow(itemIndex, item.title || label, detail);
+      const [status, tone] = statuses[item.status] || [item.status, ''];
+      const badge = node('span', status, 'annotation');
+      badge.dataset.tone = tone;
+      result.append(badge);
+      results.append(result);
+    }
+    details.append(results);
+    row.append(details);
     fragment.append(row);
   }
-  byId('workshop-items').replaceChildren(fragment);
-  if (job?.state !== 'running' && job?.items.some(item => item.status === 'installed')) refresh('mods');
+  list.replaceChildren(fragment);
+  if (focused) [...list.querySelectorAll('details')].find(el => el.dataset.job === focused)?.querySelector('summary')?.focus();
 }
 
 async function submitWorkshop(event) {
   event.preventDefault();
-  if (byId('workshop-submit').disabled) return;
+  if (workshopSubmitting) return;
   const input = byId('workshop-url');
   workshopSubmitting = true;
   updateButtons();
-  message('workshop-feedback', 'Starting the Workshop install\u2026', 'wait');
+  message('workshop-feedback', 'Adding to the Workshop queue…', 'wait');
   try {
-    data.workshop = await api('workshop', { url: input.value.trim() });
-    delete errors.workshop;
+    await api('workshop', { url: input.value.trim() });
     input.value = '';
-    message('workshop-feedback', '');
-    renderWorkshop();
+    message('workshop-feedback', 'Added to the Workshop queue.');
   } catch (error) {
-    if (error.status === 409) {
-      message('workshop-feedback', 'Another install is in progress. Checking its status.', 'wait');
-      await load('workshop');
-      message('workshop-feedback', '');
-    } else {
-      message('workshop-feedback', errorText(error), 'error');
-    }
+    message('workshop-feedback', errorText(error), 'error');
   } finally {
     workshopSubmitting = false;
     updateButtons();
   }
 }
 
-const render = { status: renderStatus, logs: renderLogs, maps: renderMaps, mods: renderMods, rankings: renderRankings, workshop: renderWorkshop };
+function renderConfig() {
+  const result = data.config;
+  if (errors.config) {
+    message('config-message', `Configuration unavailable: ${errors.config} Refresh to retry.`, 'error');
+    text('config-bridge', 'Bridge status unavailable');
+    byId('config-bridge').dataset.tone = 'error';
+    return;
+  }
+  if (!result) return;
+  const saved = result.values || {};
+  if (!configDraft) configDraft = Object.fromEntries(configNames.map(name => [name, saved[name] ?? '']));
+  else {
+    for (const name of Object.keys(configDraft)) {
+      if (!configEdited.has(name) && !(name in saved)) configDraft[name] = '';
+    }
+    for (const [name, value] of Object.entries(saved)) {
+      if (!configEdited.has(name)) configDraft[name] = value;
+    }
+  }
+  configSaved = { ...saved };
+  const bridgeLabels = { ready: 'Bridge ready', waiting: 'Bridge waiting for server', offline: 'Bridge offline', unavailable: 'Bridge unavailable', error: 'Bridge error' };
+  text('config-bridge', bridgeLabels[result.bridge] || 'Bridge unavailable');
+  byId('config-bridge').dataset.tone = result.bridge === 'ready' ? 'live' : result.bridge === 'error' ? 'error' : 'wait';
+  message('config-message', result.error || '', result.error ? 'error' : '');
+  const fields = byId('config-fields');
+  const fragment = document.createDocumentFragment();
+  for (const name of Object.keys(configDraft).sort()) {
+    const row = node('div', undefined, 'config-row');
+    const label = node('label', name);
+    const input = node('input');
+    input.type = 'text';
+    input.name = name;
+    input.value = configDraft[name];
+    input.autocomplete = 'off';
+    input.id = `config-field-${name}`;
+    label.htmlFor = input.id;
+    const live = node('span', Object.hasOwn(result.live || {}, name) ? result.live[name] : 'Not reported', 'config-live');
+    live.setAttribute('aria-label', `Live value for ${name}: ${live.textContent}`);
+    row.append(label, input, live);
+    fragment.append(row);
+  }
+  fields.replaceChildren(fragment);
+  byId('config-form').hidden = false;
+  updateConfigDirty();
+}
+
+function updateConfigDirty() {
+  text('config-dirty', configEdited.size ? `${configEdited.size} unsaved ${configEdited.size === 1 ? 'change' : 'changes'}` : 'Saved values');
+  updateButtons();
+}
+
+async function configAction(action) {
+  if (configBusy || errors.config || inflight.has('config')) return;
+  if (action === 'pull' && configEdited.size && !confirm('Pulling live values will discard your unsaved edits. Continue?')) return;
+  configBusy = true;
+  updateButtons();
+  const waiting = { save: 'Saving desired values…', push: 'Pushing saved values…', pull: 'Pulling live values…' };
+  const success = { save: 'Desired values saved. Push saved to send them to the server.', push: 'Saved values sent to the bridge.', pull: 'Live values pulled.' };
+  message('config-feedback', waiting[action], 'wait');
+  try {
+    const values = { ...configSaved };
+    for (const name of configEdited) values[name] = configDraft[name];
+    await api(action === 'save' ? 'config' : `config/${action}`, action === 'save' ? { values } : {});
+    if (action !== 'push') { configEdited.clear(); configDraft = null; }
+    message('config-feedback', success[action]);
+    await refresh('config');
+  } catch (error) {
+    message('config-feedback', errorText(error), 'error');
+    if (action !== 'save') await refresh('config');
+  } finally {
+    configBusy = false;
+    updateButtons();
+  }
+}
+
+const render = { status: renderStatus, logs: renderLogs, maps: renderMaps, mods: renderMods, rankings: renderRankings, workshop: renderWorkshop, config: renderConfig };
 
 async function perform(endpoint, body, feedback, waiting, success, refreshEndpoints = []) {
   if (busy) return;
@@ -401,22 +569,35 @@ document.addEventListener('click', event => {
   else if (kind) perform('mods', { kind, name, enabled: enabled === 'true' }, 'mods-feedback', `Saving ${name}\u2026`, `${name}: change saved.`, ['mods']);
   else if (name) perform('maps', { name }, 'maps-feedback', `Sending changelevel for ${name}\u2026`, `Map change requested: ${name}.`, ['status']);
 });
+byId('config-form').addEventListener('submit', event => { event.preventDefault(); configAction('save'); });
+byId('config-form').addEventListener('input', event => {
+  const input = event.target;
+  if (input.tagName !== 'INPUT') return;
+  configDraft[input.name] = input.value;
+  if (input.value === (configSaved[input.name] ?? '')) configEdited.delete(input.name);
+  else configEdited.add(input.name);
+  updateConfigDirty();
+});
+byId('config-push').addEventListener('click', () => configAction('push'));
+byId('config-pull').addEventListener('click', () => configAction('pull'));
 byId('workshop-form').addEventListener('submit', submitWorkshop);
 byId('map-filter').addEventListener('input', () => {
   renderMaps();
   updateButtons();
 });
 window.addEventListener('hashchange', showView);
+window.addEventListener('pagehide', () => { workshopSource?.close(); workshopSource = undefined; });
+window.addEventListener('pageshow', connectWorkshop);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 
 function tick() {
-  if (!workshopSubmitting && (!data.workshop || errors.workshop || data.workshop.state === 'running')) load('workshop');
   if (document.hidden) return;
   load('status');
   if (view === 'server') load('logs');
 }
 
 showView();
+connectWorkshop();
 tick();
 setInterval(tick, 2000);
 setInterval(() => {

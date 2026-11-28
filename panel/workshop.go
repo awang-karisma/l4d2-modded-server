@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -31,32 +31,7 @@ const (
 	workshopItemTimeout = 15 * time.Minute
 )
 
-type workshopItemResult struct {
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	Status  string `json:"status"`
-	Message string `json:"message"`
-}
-
-type workshopStatus struct {
-	State    string               `json:"state"`
-	Total    int                  `json:"total"`
-	Finished int                  `json:"finished"`
-	Items    []workshopItemResult `json:"items"`
-	Error    string               `json:"error,omitempty"`
-}
-
-type workshopService struct {
-	mu       sync.Mutex
-	wg       sync.WaitGroup
-	closed   bool
-	status   workshopStatus
-	apiBase  string
-	client   *http.Client
-	dlClient *http.Client
-}
-
-func (s *workshopService) ensureInit() {
+func (s *workshopService) initClients() {
 	if s.apiBase == "" {
 		s.apiBase = defaultSteamAPIBase
 	}
@@ -75,71 +50,6 @@ func (s *workshopService) ensureInit() {
 			},
 		}
 	}
-	if s.status.State == "" {
-		s.status.State = "idle"
-		s.status.Items = make([]workshopItemResult, 0)
-	}
-}
-
-func (s *workshopService) wait() {
-	s.mu.Lock()
-	s.closed = true
-	s.mu.Unlock()
-	s.wg.Wait()
-}
-
-func (s *workshopService) snapshot() workshopStatus {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ensureInit()
-	out := s.status
-	out.Items = make([]workshopItemResult, len(s.status.Items))
-	copy(out.Items, s.status.Items)
-	return out
-}
-
-func (p *panel) workshopStatus(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, p.workshop.snapshot())
-}
-
-func (p *panel) workshopStart(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		URL string `json:"url"`
-	}
-	if !decodeBody(w, r, &req) {
-		return
-	}
-	id, err := parseWorkshopURL(req.URL)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	p.workshop.mu.Lock()
-	p.workshop.ensureInit()
-	if p.workshop.closed || (p.ctx != nil && p.ctx.Err() != nil) {
-		p.workshop.mu.Unlock()
-		writeError(w, http.StatusServiceUnavailable, "server is shutting down")
-		return
-	}
-	if p.workshop.status.State == "running" {
-		p.workshop.mu.Unlock()
-		writeError(w, http.StatusConflict, "a workshop download is already in progress")
-		return
-	}
-	p.workshop.status = workshopStatus{
-		State: "running",
-		Items: make([]workshopItemResult, 0),
-	}
-	snap := workshopStatus{
-		State: "running",
-		Items: make([]workshopItemResult, 0),
-	}
-	p.workshop.wg.Add(1)
-	p.workshop.mu.Unlock()
-
-	go p.runWorkshopJob(id)
-	writeJSON(w, http.StatusAccepted, snap)
 }
 
 func canonicalWorkshopID(raw string) (string, bool) {
@@ -361,28 +271,25 @@ func (s *workshopService) resolveItems(ctx context.Context, rootID string) ([]pu
 	return resolved, nil
 }
 
-func (p *panel) runWorkshopJob(rootID string) {
-	defer p.workshop.wg.Done()
-
-	baseCtx := p.ctx
-	if baseCtx == nil {
-		baseCtx = context.Background()
-	}
-	jobCtx, cancel := context.WithTimeout(baseCtx, workshopJobTimeout)
+func (p *panel) runWorkshopJob(job *workshopJob) (string, string) {
+	s := &p.workshop
+	jobCtx, cancel := context.WithTimeout(p.ctx, workshopJobTimeout)
 	defer cancel()
 
-	items, err := p.workshop.resolveItems(jobCtx, rootID)
+	items, err := s.resolveItems(jobCtx, job.WorkshopID)
 	if err != nil {
-		p.workshop.mu.Lock()
-		p.workshop.status.State = "failed"
-		p.workshop.status.Error = err.Error()
-		p.workshop.mu.Unlock()
-		return
+		if jobCtx.Err() != nil {
+			return "failed", "workshop download cancelled"
+		}
+		return "failed", err.Error()
 	}
 
-	p.workshop.mu.Lock()
-	p.workshop.status.Total = len(items)
-	p.workshop.mu.Unlock()
+	results := make([]workshopItemResult, 0, len(items))
+	s.mu.Lock()
+	job.Total = len(items)
+	job.Items = results
+	s.publishLocked()
+	s.mu.Unlock()
 
 	var installedCount, skippedCount, failedCount int
 	var totalDownloaded int64
@@ -390,7 +297,7 @@ func (p *panel) runWorkshopJob(rootID string) {
 		if jobCtx.Err() != nil {
 			break
 		}
-		res, downloaded := p.processWorkshopItem(jobCtx, item, maxWorkshopJobBytes-totalDownloaded)
+		res, downloaded := p.processWorkshopItem(jobCtx, job, item, maxWorkshopJobBytes-totalDownloaded)
 		totalDownloaded += downloaded
 		switch res.Status {
 		case "installed":
@@ -400,30 +307,27 @@ func (p *panel) runWorkshopJob(rootID string) {
 		default:
 			failedCount++
 		}
-		p.workshop.mu.Lock()
-		p.workshop.status.Items = append(p.workshop.status.Items, res)
-		p.workshop.status.Finished++
-		p.workshop.mu.Unlock()
+		s.mu.Lock()
+		job.Items = append(job.Items, res)
+		job.Finished++
+		job.Current = nil
+		s.publishLocked()
+		s.mu.Unlock()
 	}
 
-	p.workshop.mu.Lock()
-	defer p.workshop.mu.Unlock()
 	if jobCtx.Err() != nil {
-		p.workshop.status.State = "failed"
-		p.workshop.status.Error = "workshop download cancelled"
-		return
+		return "failed", "workshop download cancelled"
 	}
 	if len(items) == 0 {
-		p.workshop.status.State = "failed"
-		p.workshop.status.Error = "no downloadable items found"
-		return
+		return "failed", "no downloadable items found"
 	}
-	if failedCount == 0 {
-		p.workshop.status.State = "complete"
-	} else if installedCount+skippedCount > 0 {
-		p.workshop.status.State = "partial"
-	} else {
-		p.workshop.status.State = "failed"
+	switch {
+	case failedCount == 0:
+		return "complete", ""
+	case installedCount+skippedCount > 0:
+		return "partial", ""
+	default:
+		return "failed", ""
 	}
 }
 
@@ -443,7 +347,7 @@ func checkDestExists(modsRoot, addonsRoot *os.Root, destName string) (string, bo
 	return "", false, nil
 }
 
-func (p *panel) processWorkshopItem(ctx context.Context, item publishedFileDetail, jobRemaining int64) (workshopItemResult, int64) {
+func (p *panel) processWorkshopItem(ctx context.Context, job *workshopJob, item publishedFileDetail, jobRemaining int64) (workshopItemResult, int64) {
 	title := strings.TrimSpace(item.Title)
 	if title == "" {
 		title = "Workshop " + item.PublishedFileID
@@ -522,12 +426,9 @@ func (p *panel) processWorkshopItem(ctx context.Context, item publishedFileDetai
 	if err != nil {
 		return fail("Could not create temporary file", 0)
 	}
-	cleanupTmp := true
 	defer func() {
 		_ = tmpFile.Close()
-		if cleanupTmp {
-			_ = addonsRoot.Remove(tmpName)
-		}
+		_ = addonsRoot.Remove(tmpName)
 	}()
 
 	itemLimit := int64(maxWorkshopVPKBytes)
@@ -541,7 +442,13 @@ func (p *panel) processWorkshopItem(ctx context.Context, item publishedFileDetai
 	if err != nil {
 		return fail("Failed to build download request", 0)
 	}
-	resp, err := p.workshop.dlClient.Do(req)
+	s := &p.workshop
+	s.mu.Lock()
+	s.downloaded.Store(0)
+	job.Current = &workshopItemProgress{ID: cid, Title: title, TotalBytes: expectedSize}
+	s.publishLocked()
+	s.mu.Unlock()
+	resp, err := s.dlClient.Do(req)
 	if err != nil {
 		return fail("Download failed", 0)
 	}
@@ -561,7 +468,16 @@ func (p *panel) processWorkshopItem(ctx context.Context, item publishedFileDetai
 		}
 	}
 
-	n, err := io.Copy(tmpFile, io.LimitReader(resp.Body, itemLimit+1))
+	if expectedSize == 0 && resp.ContentLength > 0 {
+		s.mu.Lock()
+		job.Current.TotalBytes = resp.ContentLength
+		s.publishLocked()
+		s.mu.Unlock()
+	}
+	if s.copyBuffer == nil {
+		s.copyBuffer = make([]byte, 32<<10)
+	}
+	n, err := io.CopyBuffer(workshopDownloadWriter{tmpFile, &s.downloaded}, io.LimitReader(resp.Body, itemLimit+1), s.copyBuffer)
 	if err != nil {
 		return fail("Download interrupted", n)
 	}
@@ -604,8 +520,6 @@ func (p *panel) processWorkshopItem(ctx context.Context, item publishedFileDetai
 		}
 		return fail("Failed to publish VPK file", n)
 	}
-	_ = addonsRoot.Remove(tmpName)
-	cleanupTmp = false
 	p.pending = true
 
 	return workshopItemResult{
@@ -614,4 +528,15 @@ func (p *panel) processWorkshopItem(ctx context.Context, item publishedFileDetai
 		Status:  "installed",
 		Message: "Installed as " + destName,
 	}, n
+}
+
+type workshopDownloadWriter struct {
+	file       *os.File
+	downloaded *atomic.Int64
+}
+
+func (w workshopDownloadWriter) Write(data []byte) (int, error) {
+	n, err := w.file.Write(data)
+	w.downloaded.Add(int64(n))
+	return n, err
 }

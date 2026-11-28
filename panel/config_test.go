@@ -1,0 +1,145 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestConfigBridgeProcess(t *testing.T) {
+	root := t.TempDir()
+	dbpath := filepath.Join(root, "rankings.db")
+	t.Setenv("HOSTNAME", "initial host")
+	t.Setenv("RCON_PASSWORD", "rcon-private-fixture")
+	t.Setenv("SV_PASSWORD", "server-private-fixture")
+	stats, err := openStats(dbpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stats.close()
+	if err = initConfig(stats.db); err != nil {
+		t.Fatal(err)
+	}
+	if err = saveConfig(stats.db, map[string]string{"hostname": "saved host"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOSTNAME", "different environment")
+	if err = initConfig(stats.db); err != nil {
+		t.Fatal(err)
+	}
+	values, err := configValues(stats.db)
+	if err != nil || values["hostname"] != "saved host" {
+		t.Fatalf("seed overwrote persisted values: %v %v", values, err)
+	}
+	binary := filepath.Join(root, "srcds")
+	script := `#!/bin/sh
+printf '%s\n' '[L4D2CFG/1] ready'
+printf '%s\n' '[L4D2CFG/1] malformed frame'
+while read -r cmd nonce op name value; do
+ case "$cmd" in
+ quit) exit 0 ;;
+ fixture_set) eval "v_$nonce=$op" ;;
+ sm_panel_config)
+  printf '%s\n' '[L4D2CFG/1] 00000000000000000000000000000000 hostname ok 77726f6e67'
+  if [ "$op" = set ]; then
+   eval "v_$name=$value"
+   case "$name" in rcon_password|sv_password) value=- ;; esac
+  else
+   eval "value=\${v_$name--}"
+  fi
+  printf '[L4D2CFG/1] %s %s ok %s\n' "$nonce" "$name" "$value" ;;
+ esac
+done
+`
+	if err = os.WriteFile(binary, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	launch := launchConfig{serverDir: root, gameDir: filepath.Join(root, "game"), modsDir: filepath.Join(root, "mods"), configDir: filepath.Join(root, "config"), binary: binary, bindIP: "127.0.0.1", port: "27015"}
+	s := &supervisor{launch: launch, stats: stats, state: "stopped"}
+	if err = s.start(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.stop(false)
+	p := &panel{game: s, stats: stats}
+	handler := p.handler("")
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, "http://localhost/api/config"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		_, child := s.status()
+		child.bridge.mu.Lock()
+		ready := child.bridge.ready
+		child.bridge.mu.Unlock()
+		if ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("bridge did not become ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	w := request(http.MethodPost, "/push", "{}")
+	if w.Code != 200 {
+		t.Fatalf("push: %d %s", w.Code, w.Body.String())
+	}
+	_, child := s.status()
+	if err = child.write("fixture_set hostname 6c69766520686f7374"); err != nil {
+		t.Fatal(err)
+	}
+	w = request(http.MethodPost, "/pull", "{}")
+	if w.Code != 200 {
+		t.Fatalf("pull: %d %s", w.Code, w.Body.String())
+	}
+	var response struct {
+		Values map[string]string `json:"values"`
+		Live   map[string]string `json:"live"`
+	}
+	if err = json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Values["hostname"] != "live host" || response.Live["hostname"] != "live host" {
+		t.Fatalf("unexpected pull: %s", w.Body.String())
+	}
+	values, err = configValues(stats.db)
+	if err != nil || values["hostname"] != "live host" {
+		t.Fatalf("pull not persisted: %v %v", values, err)
+	}
+	for _, line := range s.logs.snapshot() {
+		if strings.Contains(line, "L4D2CFG") || strings.Contains(line, "private-fixture") || strings.Contains(line, "sm_panel_config") {
+			t.Fatalf("bridge or secret leaked to logs: %s", line)
+		}
+	}
+	for _, secret := range []string{"rcon-private-fixture", "server-private-fixture", "rcon_password", "sv_password"} {
+		if strings.Contains(w.Body.String(), secret) {
+			t.Fatal("secret leaked to API")
+		}
+	}
+}
+
+func TestConfigValidation(t *testing.T) {
+	for _, value := range []string{"bad\ncommand", "bad\x00value", strings.Repeat("x", 128), string([]byte{0xff})} {
+		if validConfigValue(value) {
+			t.Fatalf("accepted unsafe value %q", value)
+		}
+	}
+	if !validConfigValue(`quotes " and ; are safe`) {
+		t.Fatal("rejected safely encoded string")
+	}
+	b := &configBridge{pending: map[string]chan configReply{"00000000000000000000000000000001": make(chan configReply, 1)}}
+	b.receive("[L4D2CFG/1] 00000000000000000000000000000001 hostname ok zz", nil, nil)
+	b.receive("[L4D2CFG/1] 00000000000000000000000000000002 hostname ok 6162", nil, nil)
+	if len(b.pending["00000000000000000000000000000001"]) != 0 {
+		t.Fatal("accepted malformed or stale response")
+	}
+}

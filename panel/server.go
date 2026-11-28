@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -44,10 +45,13 @@ func (l *logRing) snapshot() []string {
 }
 
 type console struct {
-	logs      *logRing
-	stats     *statsStore
-	line      []byte
-	truncated bool
+	logs       *logRing
+	stats      *statsStore
+	line       []byte
+	supervisor *supervisor
+	child      *gameProcess
+	secrets    []string
+	truncated  bool
 }
 
 // exec uses one copy loop for stdout and stderr when both share this writer.
@@ -72,13 +76,20 @@ func (c *console) Write(data []byte) (int, error) {
 
 func (c *console) flush() {
 	line := strings.TrimSuffix(string(c.line), "\r")
-	if strings.HasPrefix(line, statsPrefix) {
+	if strings.HasPrefix(line, configPrefix) || strings.Contains(line, "sm_panel_config ") {
+		if !c.truncated && strings.HasPrefix(line, configPrefix) && c.child != nil {
+			c.child.bridge.receive(line, c.supervisor, c.child)
+		}
+	} else if strings.HasPrefix(line, statsPrefix) {
 		if c.truncated {
 			c.stats.dropped.Add(1)
 		} else {
 			c.stats.offer(line)
 		}
 	} else if line != "" {
+		for _, secret := range c.secrets {
+			line = strings.ReplaceAll(line, secret, "[redacted]")
+		}
 		if c.truncated {
 			line += " [truncated]"
 		}
@@ -93,6 +104,7 @@ type gameProcess struct {
 	stdin   *os.File
 	done    chan struct{}
 	started time.Time
+	bridge  *configBridge
 }
 
 type gameStatus struct {
@@ -131,7 +143,13 @@ func (s *supervisor) start() error {
 		stdin.Close()
 		return s.failStart(err)
 	}
-	out := &console{logs: &s.logs, stats: s.stats, line: make([]byte, 0, lineLimit)}
+	child := &gameProcess{stdin: stdin, done: make(chan struct{}), started: time.Now(), bridge: &configBridge{}}
+	out := &console{logs: &s.logs, stats: s.stats, supervisor: s, child: child, line: make([]byte, 0, lineLimit)}
+	for _, key := range []string{"RCON_PASSWORD", "SV_PASSWORD"} {
+		if secret := os.Getenv(key); secret != "" {
+			out.secrets = append(out.secrets, secret, hex.EncodeToString([]byte(secret)))
+		}
+	}
 	s.query = queryInfo{}
 	cmd := exec.Command(s.launch.binary, s.launch.args()...)
 	cmd.Dir = s.launch.serverDir
@@ -147,7 +165,7 @@ func (s *supervisor) start() error {
 		stdin.Close()
 		return s.failStart(err)
 	}
-	child := &gameProcess{cmd: cmd, stdin: stdin, done: make(chan struct{}), started: time.Now()}
+	child.cmd = cmd
 	s.child = child
 	s.state, s.lastError = "running", ""
 	s.logs.add(fmt.Sprintf("[panel] Started game process %d", cmd.Process.Pid))

@@ -73,7 +73,7 @@ func TestNativeLaunchIntegration(t *testing.T) {
 
 	file(t, launch.binary, []byte(`#!/bin/sh
 set -eu
-[ -z "${PANEL_PASSWORD:-}" ] && [ -f "$GAME_DIR/cfg/env_overrides.cfg" ] || exit 9
+[ -z "${PANEL_PASSWORD:-}" ] || exit 9
 pwd -P > fixture-cwd
 printf '%s\n' "$@" > fixture-argv
 printf '%s\n' 'fixture ready'
@@ -156,7 +156,7 @@ done
 	if cwd := strings.TrimSpace(get(launch.serverDir, "fixture-cwd")); cwd != launch.serverDir {
 		t.Fatalf("incorrect SRCDS cwd: %q", cwd)
 	}
-	wantArgs := []string{"-game", "left4dead2", "-strictportbind", "-ip", "127.0.0.1", "-port", "27017", "+clientport", "27007", "-maxplayers", "12", "-tickrate", "60", "+mp_gamemode", "realism", "+map", "c1m1_hotel", "+sv_lan", "1", "+test", "$(touch", "fixture-shell-ran)", "+fixture_extra", "secret-token"}
+	wantArgs := []string{"-game", "left4dead2", "-strictportbind", "-ip", "127.0.0.1", "-port", "27017", "+clientport", "27007", "-maxplayers", "12", "-tickrate", "60", "+mp_gamemode", "realism", "+log", "on", "+map", "c1m1_hotel", "+sv_lan", "1", "+test", "$(touch", "fixture-shell-ran)", "+fixture_extra", "secret-token"}
 	if args := strings.Split(strings.TrimSuffix(get(launch.serverDir, "fixture-argv"), "\n"), "\n"); !slices.Equal(args, wantArgs) {
 		t.Fatalf("incorrect SRCDS argv: %q", args)
 	}
@@ -173,14 +173,6 @@ done
 		if got := get(game, path); got != want {
 			t.Fatalf("%s: got %q, want %q", path, got, want)
 		}
-	}
-	for _, expected := range []string{`hostname "test';sv_cheats 1/"`, `rcon_password "rcon-fixture"`, `sv_password "server-fixture"`, `sv_region "3"`, `sv_steamgroup "42"`, `sv_steamgroup_exclusive "1"`, `z_difficulty "Hard"`, `sv_gametypes "coop,realism"`} {
-		if !slices.Contains(strings.Split(get(game, "cfg/env_overrides.cfg"), "\n"), expected) {
-			t.Fatalf("environment config missing entry %q", expected)
-		}
-	}
-	if info, err := os.Stat(filepath.Join(game, "cfg/env_overrides.cfg")); err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("generated config does not have private permissions: %v %v", info, err)
 	}
 	const admins = "addons/sourcemod/configs/admins_simple.ini"
 	if got := get(game, admins); !strings.Contains(got, `"STEAM_1:0:11" "b"`) || strings.Count(got, `"STEAM_1:0:22" "99:z"`) != 1 || strings.Contains(got, `"STEAM_1:0:11" "99:z"`) {
@@ -215,8 +207,8 @@ done
 	if got := get(game, admins); strings.Contains(got, `"STEAM_1:0:22" "99:z"`) || !strings.Contains(got, `"STEAM_1:0:33" "99:z"`) || !strings.Contains(got, `"STEAM_1:0:11" "b"`) {
 		t.Fatalf("removed env administrator or manual administrator was not handled: %q", got)
 	}
-	if strings.Contains(get(game, "cfg/env_overrides.cfg"), "sv_password") || !strings.Contains(get(launch.serverDir, "fixture-input"), "changelevel custom_map\n") {
-		t.Fatal("environment config was not regenerated or changelevel did not reach the child")
+	if !strings.Contains(get(launch.serverDir, "fixture-input"), "changelevel custom_map\n") {
+		t.Fatal("changelevel did not reach the child")
 	}
 	request("mods", `{"kind":"vpk","name":"campaign.vpk","enabled":true}`, 204)
 	request("mods", `{"kind":"smx","name":"play.smx","enabled":true}`, 204)
@@ -229,9 +221,9 @@ done
 	}
 
 	request("server", `{"action":"stop"}`, 204)
-	remove(game, "cfg/env_overrides.cfg")
+	remove(game, "cfg/server.cfg")
 	put(root, "outside.cfg", "untouched")
-	link(game, "cfg/env_overrides.cfg", filepath.Join(root, "outside.cfg"))
+	link(game, "cfg/server.cfg", filepath.Join(root, "outside.cfg"))
 	response := request("server", `{"action":"start"}`, 500)
 	if !strings.Contains(response.Body.String(), "prepare game files") || get(root, "outside.cfg") != "untouched" {
 		t.Fatalf("unsafe prep did not fail safely: %s", response.Body.String())
@@ -241,6 +233,6 @@ done
 		t.Fatalf("prep failure spawned a game or disabled the dashboard: %s", status.Body.String())
 	}
 	maps("bundled_map", "c1m1_hotel", "custom_map", "foreign_map")
-	remove(game, "cfg/env_overrides.cfg")
+	remove(game, "cfg/server.cfg")
 	request("server", `{"action":"start"}`, 204)
 }

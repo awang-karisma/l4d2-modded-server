@@ -44,6 +44,9 @@ func run() (result error) {
 		return fmt.Errorf("open rankings database: %w", err)
 	}
 	defer func() { result = errors.Join(result, stats.close()) }()
+	if err := initConfig(stats.db); err != nil {
+		return fmt.Errorf("initialize desired configuration: %w", err)
+	}
 	game := &supervisor{launch: launch, stats: stats, state: "stopped"}
 	p := &panel{
 		game: game, stats: stats,
@@ -56,6 +59,7 @@ func run() (result error) {
 			log.Print(err)
 		}
 	}
+	p.startWorkshopWorker()
 	go game.pollQuery(ctx, queryTarget(launch.bindIP, launch.port))
 	httpServer := &http.Server{
 		Handler:           p.handler(os.Getenv("PANEL_PASSWORD")),

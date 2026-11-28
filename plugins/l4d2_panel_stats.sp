@@ -10,18 +10,216 @@ public Plugin myinfo =
 {
 	name = "L4D2 Panel Stats",
 	author = "l4d2server",
-	description = "Emits compact console stat events for the Go management panel",
-	version = "1.0.0",
+	description = "Emits panel stat events and bridges runtime server configuration",
+	version = "1.1.0",
 	url = ""
 };
 
 public void OnPluginStart()
 {
+	RegServerCmd("sm_panel_config", Command_PanelConfig);
 	HookEvent("infected_death", Event_InfectedDeath);
 	HookEvent("player_death", Event_PlayerDeath);
 	HookEvent("witch_killed", Event_WitchKilled);
 	HookEvent("revive_success", Event_ReviveSuccess);
 	HookEvent("finale_win", Event_FinaleWin);
+}
+
+public void OnConfigsExecuted()
+{
+	PrintToServer("[L4D2CFG/1] ready");
+}
+
+public Action Command_PanelConfig(int args)
+{
+	// Without both safe identifiers there is no unambiguous response to emit.
+	if (args < 3)
+	{
+		return Plugin_Handled;
+	}
+
+	char nonce[34], operation[8], name[64];
+	GetCmdArg(1, nonce, sizeof(nonce));
+	GetCmdArg(2, operation, sizeof(operation));
+	GetCmdArg(3, name, sizeof(name));
+	if (strlen(nonce) != 32 || !IsSafeConfigName(name))
+	{
+		return Plugin_Handled;
+	}
+	for (int i = 0; i < 32; i++)
+	{
+		if (!((nonce[i] >= '0' && nonce[i] <= '9') || (nonce[i] >= 'a' && nonce[i] <= 'f')))
+		{
+			return Plugin_Handled;
+		}
+	}
+
+	bool isGet = StrEqual(operation, "get");
+	bool isSet = StrEqual(operation, "set");
+	char value[128];
+	if ((!isGet && !isSet) || (isGet && args != 3) || (isSet && args != 4))
+	{
+		PrintConfigReply(nonce, name, "invalid", "-");
+		return Plugin_Handled;
+	}
+	if (isSet)
+	{
+		char encoded[257];
+		GetCmdArg(4, encoded, sizeof(encoded));
+		if (!DecodeConfigValue(encoded, value, sizeof(value)))
+		{
+			PrintConfigReply(nonce, name, "invalid", "-");
+			return Plugin_Handled;
+		}
+	}
+	if (!IsAllowedConfigName(name))
+	{
+		PrintConfigReply(nonce, name, "denied", "-");
+		return Plugin_Handled;
+	}
+	ConVar cvar = FindConVar(name);
+	if (cvar == null)
+	{
+		PrintConfigReply(nonce, name, "missing", "-");
+		return Plugin_Handled;
+	}
+	bool secret = StrEqual(name, "rcon_password") || StrEqual(name, "sv_password");
+	if (isGet && secret)
+	{
+		PrintConfigReply(nonce, name, "denied", "-");
+		return Plugin_Handled;
+	}
+	if (isSet)
+	{
+		cvar.SetString(value);
+	}
+	if (secret)
+	{
+		PrintConfigReply(nonce, name, "ok", "-");
+		return Plugin_Handled;
+	}
+
+	// A spare byte distinguishes a complete 127-byte value from truncation.
+	char actual[129];
+	cvar.GetString(actual, sizeof(actual));
+	int length = strlen(actual);
+	if (length > 127)
+	{
+		PrintConfigReply(nonce, name, "invalid", "-");
+		return Plugin_Handled;
+	}
+	char hex[255];
+	static const char digits[] = "0123456789abcdef";
+	for (int i = 0; i < length; i++)
+	{
+		int byte = actual[i] & 0xff;
+		hex[i * 2] = digits[byte >> 4];
+		hex[i * 2 + 1] = digits[byte & 15];
+	}
+	if (length == 0)
+	{
+		strcopy(hex, sizeof(hex), "-");
+	}
+	PrintConfigReply(nonce, name, "ok", hex);
+	return Plugin_Handled;
+}
+
+static void PrintConfigReply(const char[] nonce, const char[] name, const char[] status, const char[] value)
+{
+	PrintToServer("[L4D2CFG/1] %s %s %s %s", nonce, name, status, value);
+}
+
+static bool IsSafeConfigName(const char[] name)
+{
+	int length = strlen(name);
+	if (length == 0 || length >= 63)
+	{
+		return false;
+	}
+	for (int i = 0; i < length; i++)
+	{
+		if (!((name[i] >= 'a' && name[i] <= 'z') || (name[i] >= '0' && name[i] <= '9') || name[i] == '_'))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool IsAllowedConfigName(const char[] name)
+{
+	static const char allowed[][] = {
+		"hostname", "sv_region", "sv_steamgroup", "sv_steamgroup_exclusive",
+		"z_difficulty", "sv_gametypes", "sv_consistency", "sv_pure",
+		"sv_allow_lobby_connect_only", "sv_cheats", "sv_alltalk", "sv_voiceenable",
+		"sv_logbans", "sv_logecho", "sv_logfile", "sv_log_onefile",
+		"rcon_password", "sv_password"
+	};
+	for (int i = 0; i < sizeof(allowed); i++)
+	{
+		if (StrEqual(name, allowed[i]))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+static int ConfigHexDigit(int c)
+{
+	if (c >= '0' && c <= '9') return c - '0';
+	if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+	return -1;
+}
+
+static bool DecodeConfigValue(const char[] encoded, char[] value, int maxlen)
+{
+	if (StrEqual(encoded, "-"))
+	{
+		value[0] = '\0';
+		return true;
+	}
+	int length = strlen(encoded);
+	if (length == 0 || length % 2 != 0 || length / 2 >= maxlen)
+	{
+		return false;
+	}
+	int count = length / 2;
+	for (int i = 0; i < count; i++)
+	{
+		int high = ConfigHexDigit(encoded[i * 2]);
+		int low = ConfigHexDigit(encoded[i * 2 + 1]);
+		if (high < 0 || low < 0) return false;
+		int byte = (high << 4) | low;
+		if (byte < 0x20 || byte == 0x7f) return false;
+		value[i] = byte;
+	}
+	value[count] = '\0';
+
+	// Reject malformed UTF-8, overlong forms, surrogates, and C1 controls.
+	for (int i = 0; i < count;)
+	{
+		int first = value[i] & 0xff;
+		if (first < 0x80) { i++; continue; }
+		int width;
+		if (first >= 0xc2 && first <= 0xdf) width = 2;
+		else if (first >= 0xe0 && first <= 0xef) width = 3;
+		else if (first >= 0xf0 && first <= 0xf4) width = 4;
+		else return false;
+		if (i + width > count) return false;
+		int second = value[i + 1] & 0xff;
+		if (second < 0x80 || second > 0xbf || (first == 0xc2 && second < 0xa0)
+			|| (first == 0xe0 && second < 0xa0) || (first == 0xed && second > 0x9f)
+			|| (first == 0xf0 && second < 0x90) || (first == 0xf4 && second > 0x8f)) return false;
+		for (int j = 2; j < width; j++)
+		{
+			int continuation = value[i + j] & 0xff;
+			if (continuation < 0x80 || continuation > 0xbf) return false;
+		}
+		i += width;
+	}
+	return true;
 }
 
 public void OnClientAuthorized(int client, const char[] auth)

@@ -47,6 +47,7 @@ func (c launchConfig) args() []string {
 	if mode := os.Getenv("GAMEMODE"); mode != "" {
 		args = append(args, "+mp_gamemode", mode)
 	}
+	args = append(args, "+log", "on")
 	args = append(args, "+map", env("START_MAP", "c2m1_highway"))
 	if lan := os.Getenv("SV_LAN"); lan == "1" || strings.EqualFold(lan, "true") {
 		args = append(args, "+sv_lan", "1")
@@ -115,9 +116,6 @@ func (c launchConfig) prepare(logs *logRing) error {
 		if err := syncAdmins(config, game, sourceMod+"/configs"); err != nil {
 			return fmt.Errorf("sync SourceMod admins: %w", err)
 		}
-	}
-	if err := writeEnvConfig(game); err != nil {
-		return fmt.Errorf("write environment config: %w", err)
 	}
 	return nil
 }

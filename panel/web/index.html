@@ -26,6 +26,7 @@
         <a href="#maps" data-view="maps"><span>02</span> Maps</a>
         <a href="#mods" data-view="mods"><span>03</span> Mods</a>
         <a href="#rankings" data-view="rankings"><span>04</span> Rankings</a>
+        <a href="#config" data-view="config"><span>05</span> Config</a>
       </nav>
 
       <main id="workspace" tabindex="-1">
@@ -75,20 +76,20 @@
           </header>
           <section class="workshop" aria-labelledby="workshop-heading">
             <div class="workshop-top">
-              <div><h2 id="workshop-heading">Steam Workshop</h2><p>Install a public Left 4 Dead 2 item or collection. New add-ons load on the next game start.</p></div>
+              <div><h2 id="workshop-heading">Steam Workshop</h2><p>Queue a public Left 4 Dead 2 item or collection. New add-ons load on the next game start.</p></div>
               <form id="workshop-form">
                 <label for="workshop-url">Steam Workshop URL</label>
                 <div class="workshop-controls">
                   <input type="url" id="workshop-url" name="url" placeholder="https://steamcommunity.com/&hellip;" maxlength="2048" required>
-                  <button type="submit" id="workshop-submit" class="primary" disabled>Install</button>
+                  <button type="submit" id="workshop-submit" class="primary">Queue</button>
                 </div>
               </form>
             </div>
-            <p class="feedback" id="workshop-status" role="status">Checking Workshop status&hellip;</p>
+            <p class="feedback" id="workshop-status" role="status">Connecting to Workshop queue&hellip;</p>
             <p class="feedback" id="workshop-feedback" role="status"></p>
-            <ul class="ledger workshop-items" id="workshop-items" aria-label="Workshop install results"></ul>
+            <ul class="ledger workshop-items" id="workshop-items" aria-label="Workshop queue and recent jobs"></ul>
             <div class="apply-strip" id="apply-workshop" hidden>
-              <div><strong>Workshop add-ons installed</strong><p>Start or restart to load them and refresh the map catalog.</p></div>
+              <div><strong>Workshop add-ons installed</strong><p>Once the queue drains, start or restart to load them and refresh the map catalog.</p></div>
               <button type="button" id="workshop-restart" class="primary" disabled>Apply &amp; restart</button>
             </div>
           </section>
@@ -132,6 +133,30 @@
             </table>
           </div>
           <p class="score-key"><strong>Scoring</strong> Common 1 <span>&middot;</span> Special 5 <span>&middot;</span> Headshot +1 <span>&middot;</span> Revive 5 <span>&middot;</span> Finale 25</p>
+        </section>
+        <section id="view-config" aria-labelledby="title-config" hidden>
+          <header class="view-heading">
+            <div><h1 id="title-config">Config</h1><p>Edit desired settings, then push the saved values to the running server.</p></div>
+            <button type="button" data-refresh="config">Refresh</button>
+          </header>
+          <div class="config-summary">
+            <div><h2>Server configuration</h2><p>Saving writes desired values; it does not change the running game. Some settings, including sv_pure, may be restricted by the engine.</p></div>
+            <p class="config-bridge" id="config-bridge" role="status">Checking bridge&hellip;</p>
+          </div>
+          <p class="feedback" id="config-feedback" role="status"></p>
+          <p class="empty" id="config-message" role="status">Loading configuration&hellip;</p>
+          <form id="config-form" hidden>
+            <div class="config-table-heading" aria-hidden="true"><span>Setting</span><span>Desired value</span><span>Live value</span></div>
+            <div id="config-fields"></div>
+            <div class="config-actions">
+              <div><strong id="config-dirty">Saved values</strong><p>Push sends saved values, not unsaved edits. Pull reads values from the live server.</p></div>
+              <div class="actions">
+                <button type="submit" id="config-save" class="primary">Save desired</button>
+                <button type="button" id="config-push">Push saved</button>
+                <button type="button" id="config-pull">Pull live</button>
+              </div>
+            </div>
+          </form>
         </section>
         <noscript><p class="notice">Enable JavaScript to read live data and control the game server.</p></noscript>
       </main>

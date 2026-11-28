@@ -27,6 +27,7 @@ services:
       PANEL_PASSWORD: ${PANEL_PASSWORD:-}
       PANEL_AUTOSTART: ${PANEL_AUTOSTART:-true}
       SRCDS_BIN: ${SRCDS_BIN:-}
+      # Persists rankings and desired runtime settings on the /data volume by default.
       STATS_DB_PATH: ${STATS_DB_PATH:-/data/rankings.db}
       BIND_IP: ${BIND_IP:-0.0.0.0}
       PORT: ${PORT:-27015}

@@ -151,26 +151,6 @@ func replaceGameFile(root *os.Root, name string, mode fs.FileMode, content io.Re
 // Don't let an environment value terminate a quoted Source or SourceMod field.
 var cvarSanitizer = strings.NewReplacer("\r", "", "\n", "", "\x00", "", `"`, "'", `\`, "/")
 
-func writeEnvConfig(game *os.Root) error {
-	var cfg strings.Builder
-	cfg.WriteString("// Auto-generated on server start from environment variables.\n")
-	for _, item := range []struct{ env, cvar string }{
-		{"HOSTNAME", "hostname"},
-		{"RCON_PASSWORD", "rcon_password"},
-		{"SV_PASSWORD", "sv_password"},
-		{"SV_REGION", "sv_region"},
-		{"SV_STEAMGROUP", "sv_steamgroup"},
-		{"SV_STEAMGROUP_EXCLUSIVE", "sv_steamgroup_exclusive"},
-		{"Z_DIFFICULTY", "z_difficulty"},
-		{"SV_GAMETYPES", "sv_gametypes"},
-	} {
-		if value := os.Getenv(item.env); value != "" {
-			fmt.Fprintf(&cfg, "%s \"%s\"\n", item.cvar, cvarSanitizer.Replace(value))
-		}
-	}
-	return replaceGameFile(game, "cfg/env_overrides.cfg", 0600, strings.NewReader(cfg.String()))
-}
-
 const adminMarker = " // l4d2-panel: generated from SM_ADMINS"
 
 func syncAdmins(config, game *os.Root, configDir string) error {

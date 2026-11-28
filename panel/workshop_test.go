@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -101,24 +102,17 @@ func TestWorkshopHTTPAndCollectionPartialAndNoOverwrite(t *testing.T) {
 		}
 	})
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	p, _ := newWorkshopTestPanel(t, modsDir, rt)
 
-	p := &panel{
-		modsDir:   modsDir,
-		operation: make(chan struct{}, 1),
-		ctx:       ctx,
-		workshop: workshopService{
-			client:   &http.Client{Transport: rt, Timeout: 5 * time.Second},
-			dlClient: &http.Client{Transport: rt},
-		},
-	}
-
-	// GET idle
+	// GET an empty queue.
 	rec := httptest.NewRecorder()
 	p.workshopStatus(rec, httptest.NewRequest(http.MethodGet, "/api/workshop", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET status = %d, want 200", rec.Code)
+	}
+	var initial workshopSnapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &initial); err != nil || initial.Jobs == nil || len(initial.Jobs) != 0 {
+		t.Fatalf("initial queue = %s (%v)", rec.Body, err)
 	}
 
 	// POST invalid URL -> 400
@@ -135,10 +129,8 @@ func TestWorkshopHTTPAndCollectionPartialAndNoOverwrite(t *testing.T) {
 		t.Fatalf("POST valid = %d, want 202 (%s)", rec.Code, rec.Body.String())
 	}
 
-	// Poll until complete/partial/failed
-	p.workshop.wait()
-	final := p.workshop.snapshot()
-	if final.State != "partial" || final.Total != 4 || final.Finished != 4 {
+	final := awaitWorkshopJob(t, p, "9000")
+	if final.State != "partial" || final.Total != 4 || final.Finished != 4 || len(final.Items) != 4 {
 		t.Fatalf("final status = %+v, want partial 4/4", final)
 	}
 	if temps, _ := filepath.Glob(filepath.Join(modsDir, "addons", ".workshop-*.tmp")); len(temps) != 0 {
@@ -157,7 +149,6 @@ func TestWorkshopHTTPAndCollectionPartialAndNoOverwrite(t *testing.T) {
 		t.Fatalf("expected p.pending = true after install")
 	}
 }
-
 
 func TestWorkshopSingleItemCompleteAndOverwriteRace(t *testing.T) {
 	modsDir := t.TempDir()
@@ -182,48 +173,27 @@ func TestWorkshopSingleItemCompleteAndOverwriteRace(t *testing.T) {
 		}
 	})
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	// 1. Standalone item -> complete
-	p1 := &panel{
-		modsDir:   modsDir,
-		operation: make(chan struct{}, 1),
-		ctx:       ctx,
-		workshop: workshopService{
-			client:   &http.Client{Transport: rt, Timeout: 5 * time.Second},
-			dlClient: &http.Client{Transport: rt},
-		},
-	}
+	// Standalone item -> complete.
+	p1, _ := newWorkshopTestPanel(t, modsDir, rt)
 	rec := httptest.NewRecorder()
 	p1.workshopStart(rec, httptest.NewRequest(http.MethodPost, "/api/workshop", strings.NewReader(`{"url":"https://steamcommunity.com/sharedfiles/filedetails/?id=2001"}`)))
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("POST 2001 = %d, want 202", rec.Code)
 	}
-	p1.workshop.wait()
-	s1 := p1.workshop.snapshot()
-	if s1.State != "complete" || s1.Total != 1 || s1.Finished != 1 || s1.Items[0].Status != "installed" {
+	s1 := awaitWorkshopJob(t, p1, "2001")
+	if s1.State != "complete" || s1.Total != 1 || s1.Finished != 1 || len(s1.Items) != 1 || s1.Items[0].Status != "installed" {
 		t.Fatalf("unexpected 2001 status: %+v", s1)
 	}
 
-	// 2. Overwrite race during CDN transfer -> skipped, host file preserved, temp cleaned
-	p2 := &panel{
-		modsDir:   modsDir,
-		operation: make(chan struct{}, 1),
-		ctx:       ctx,
-		workshop: workshopService{
-			client:   &http.Client{Transport: rt, Timeout: 5 * time.Second},
-			dlClient: &http.Client{Transport: rt},
-		},
-	}
+	// Overwrite race during CDN transfer -> skipped, host file preserved, temp cleaned.
+	p2, _ := newWorkshopTestPanel(t, modsDir, rt)
 	rec = httptest.NewRecorder()
 	p2.workshopStart(rec, httptest.NewRequest(http.MethodPost, "/api/workshop", strings.NewReader(`{"url":"https://steamcommunity.com/sharedfiles/filedetails/?id=2002"}`)))
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("POST 2002 = %d, want 202", rec.Code)
 	}
-	p2.workshop.wait()
-	s2 := p2.workshop.snapshot()
-	if s2.State != "complete" || s2.Items[0].Status != "skipped" {
+	s2 := awaitWorkshopJob(t, p2, "2002")
+	if s2.State != "complete" || len(s2.Items) != 1 || s2.Items[0].Status != "skipped" {
 		t.Fatalf("unexpected 2002 status: %+v", s2)
 	}
 	if got, _ := os.ReadFile(filepath.Join(modsDir, "addons", "workshop-2002.vpk")); string(got) != "host-file" {
@@ -233,6 +203,48 @@ func TestWorkshopSingleItemCompleteAndOverwriteRace(t *testing.T) {
 		t.Fatalf("expected temp files cleaned up, found: %v", temps)
 	}
 }
+
+func newWorkshopTestPanel(t *testing.T, modsDir string, rt http.RoundTripper) (*panel, context.CancelFunc) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	p := &panel{
+		gameDir: t.TempDir(), modsDir: modsDir,
+		operation: make(chan struct{}, 1), ctx: ctx,
+		workshop: workshopService{
+			client:   &http.Client{Transport: rt, Timeout: 5 * time.Second},
+			dlClient: &http.Client{Transport: rt},
+		},
+	}
+	p.startWorkshopWorker()
+	t.Cleanup(func() {
+		cancel()
+		p.workshop.wait()
+	})
+	return p, cancel
+}
+
+func awaitWorkshopJob(t *testing.T, p *panel, id string) workshopJob {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var changed <-chan struct{}
+	var bytes int64
+	for {
+		snapshot, next, downloaded := p.workshop.streamSnapshot(changed, bytes)
+		changed, bytes = next, downloaded
+		for _, job := range snapshot.Jobs {
+			if job.WorkshopID == id && job.State != "queued" && job.State != "running" {
+				return job
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("waiting for Workshop job %s: %v", id, ctx.Err())
+		case <-changed:
+		}
+	}
+}
+
 func jsonResp(body string) *http.Response {
 	return &http.Response{
 		StatusCode: http.StatusOK,

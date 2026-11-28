@@ -64,7 +64,7 @@ docker run --rm -u 0 \
 
 | Host / Volume Path | Mount Mode | Purpose |
 |---|---|---|
-| `config/server.cfg` | `:ro` | Main server config (executes generated `env_overrides.cfg` at the end) |
+| `config/server.cfg` | `:ro` | Static startup server config |
 | `config/admins_simple.ini` | `:ro` | SourceMod admins list |
 | `config/host.txt`, `config/motd.txt` | `:ro` | Server banner and MOTD |
 | `mods/addons/*.vpk` | writable | Custom campaigns & `.vpk` addons (symlinked into `left4dead2/addons/` on boot; disabled addons live in `mods/addons/disabled/`) |
@@ -72,7 +72,7 @@ docker run --rm -u 0 \
 | `mods/sourcemod/{configs,extensions,gamedata,translations}/` | writable | Supporting SourceMod files overlaid on boot |
 | `mods/cfg/` | `:ro` | Custom `.cfg` files overlaid into `left4dead2/cfg/` (e.g. `mods/cfg/sourcemod/*.cfg`) |
 | `plugins/l4d2_panel_stats.sp` | build-time | Custom stats plugin compiled into the image when `INSTALL_SOURCEMOD=true` |
-| `l4d2_data` (`/data`) | named volume | Persistent SQLite leaderboard database (`/data/rankings.db`) |
+| `l4d2_data` (`/data`) | named volume | Persistent SQLite leaderboard and desired runtime settings (`/data/rankings.db` by default) |
 | `l4d2_logs` (`/server/left4dead2/logs`) | named volume | Persistent SRCDS log directory |
 
 ## Drop-in Mods & Toggle Behavior
@@ -85,10 +85,10 @@ docker run --rm -u 0 \
 5. Collisions with non-managed or framework files at the destination are skipped with a warning in logs rather than overwritten.
 
 ### Steam Workshop Maps & Collections
-1. In the **Maps** tab, paste a public Left 4 Dead 2 Steam Workshop item or collection URL (`https://steamcommunity.com/sharedfiles/filedetails/?id=...`).
-2. `l4d2-panel` downloads `.vpk` files directly from Steam's public Workshop CDN (no Steam login or SteamCMD required).
-3. Downloads are bounded (2 GiB per item, 8 GiB per job, up to 64 items / depth 3 for collections); collection failures or non-L4D2/private items are reported per item as partial results.
-4. Files are saved as `mods/addons/workshop-<id>.vpk` (existing active or disabled `workshop-<id>.vpk` files are skipped without overwriting) and require **Apply / Restart** to load.
+1. In the **Maps** tab, queue public Left 4 Dead 2 Steam Workshop item or collection URLs (`https://steamcommunity.com/sharedfiles/filedetails/?id=...`). One background worker processes jobs FIFO; you can queue another while it runs. Duplicate active jobs and a full queue are rejected.
+2. `l4d2-panel` downloads `.vpk` files directly from Steam's public Workshop CDN (no Steam login or SteamCMD required). The queue displays current download bytes and percentage when the size is known, collection counts, and per-item outcomes.
+3. Downloads are bounded (2 GiB per item, 8 GiB per job, up to 64 items / depth 3 for collections); collection failures or non-L4D2/private items are reported per item as partial results. Pending jobs and recent history are held in memory and do not survive a panel restart.
+4. Files are saved as `mods/addons/workshop-<id>.vpk` (existing active or disabled `workshop-<id>.vpk` files are skipped without overwriting) and require **Apply / Restart** to load. Apply after the queue drains; the pending restart is also available in **Mods**.
 
 ### SourceMod Plugins, Extensions & Configs
 1. Drop compiled `.smx` plugins into `mods/sourcemod/plugins/`.
@@ -97,11 +97,24 @@ docker run --rm -u 0 \
 4. On every server start/restart, `l4d2-panel` clears previously managed symlinks in `left4dead2/addons/sourcemod/plugins/`, links only active top-level `mods/sourcemod/plugins/*.smx`, and overlays other SourceMod subdirectories (excluding `plugins/disabled/` and top-level `plugins/*.smx` so disabled or removed plugins are never copied back).
 5. Bundled SourceMod plugins (such as `basecommands.smx` and `l4d2_panel_stats.smx`) are preserved; if a host `.smx` has the same filename as a bundled plugin, `l4d2-panel` logs a warning and skips linking it.
 
-### Config Sync, Env Overrides & Map Catalog
+### Config Sync, Runtime Settings & Map Catalog
 On every game start/restart, `l4d2-panel` syncs configs in order:
 1. Overlays `mods/cfg/` into `left4dead2/cfg/`.
 2. Copies `config/server.cfg` to `left4dead2/cfg/server.cfg`, non-empty `config/host.txt` and `config/motd.txt` to `left4dead2/`, and `config/admins_simple.ini` (plus deduplicated `SM_ADMINS`) to `left4dead2/addons/sourcemod/configs/admins_simple.ini`.
-3. Regenerates `left4dead2/cfg/env_overrides.cfg` fresh from environment variables.
+
+The static `server.cfg` is applied at startup before the bridge applies desired runtime settings. Do not execute the obsolete `env_overrides.cfg`: it is no longer generated and an old copy could contain stale secrets.
+
+The dashboard's runtime configuration stores desired settings in SQLite on the persistent `/data` volume. Environment variables remain startup inputs and seeds; changing them is not a substitute for editing saved desired settings. The dashboard distinguishes desired values from live values reported by the SourceMod bridge. Push applies desired settings through the bridge; pull reads live settings back into desired settings. Bridge operations require the game and bridge to be ready, not merely the panel HTTP server to be running. If SourceMod or the bridge is absent or not ready, the dashboard reports the bridge as unavailable; start the game with SourceMod and the bridge available before using live operations.
+
+On first initialization only, the database seeds built-in CVar defaults, overridden by any present uppercase environment variable matching an allowlisted CVar (for example `HOSTNAME`, `SV_REGION`, `SV_CONSISTENCY`, or `Z_DIFFICULTY`). Later environment changes do not override saved settings. Values without a seed are left unmanaged until saved. Map, game mode, and ports remain launch-only. The optional operator-supplied `config/server.cfg` is preserved and copied as an advanced startup override; saved settings are applied after SourceMod reports `OnConfigsExecuted`, including on subsequent map/config executions. An operator's custom startup file may still execute other files, but the panel no longer creates `env_overrides.cfg`.
+
+**Save desired** only stores edits. **Push saved** sets each saved value and compares the bridge's actual readback; failures and mismatches can leave a partial push. **Pull live** reads all saved names and changes the database atomically only when every read succeeds. Live values are last confirmed readbacks, not continuously polled state. The bridge reports missing/restricted CVars and timeouts rather than assuming success; a missing plugin cannot synchronize settings. If SourceMod is disabled, the bridge is unavailable. The game must accept commands on its standard input; this is not guaranteed by every SRCDS build.
+
+`RCON_PASSWORD` and `SV_PASSWORD`, when present, are sent separately from the environment on bridge readiness and are never stored in SQLite or returned by the configuration API; they cannot be read back through the bridge. Protect the environment and game server itself, and do not put secrets in non-secret settings or startup files. The bridge accepts only allowlisted names and UTF-8 values up to 127 bytes without control characters, encoded as hex rather than interpolated into console commands. Server console output is not a secure transport against other server-side plugins or administrators.
+
+Treat `sv_pure` as a startup-only setting: set it in `config/server.cfg` and restart the server. The engine may restrict live changes, so a desired-settings edit or push does not guarantee a change to the running server. Check the live readback and server behavior.
+
+Keep secrets such as `PANEL_PASSWORD`, `RCON_PASSWORD`, and `SV_PASSWORD` in the environment, not runtime settings or checked-in configuration. The runtime configuration API does not expose secrets. SourceMod admins remain managed through `config/admins_simple.ini` and `SM_ADMINS`; third-party plugin configs and other static files remain managed in their existing host directories, not by runtime settings.
 
 The map catalog (official, `left4dead2_dlc*`/`update/maps`, and enabled custom `.vpk` maps) and map change commands remain handled natively in `l4d2-panel` (Go).
 

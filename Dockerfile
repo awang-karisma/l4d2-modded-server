@@ -47,7 +47,7 @@ RUN if [ "${INSTALL_SOURCEMOD}" = "true" ] && [ "${INSTALL_METAMOD}" != "true" ]
         curl -fsSL "${sm_url}" | tar -xzf - -C /server/left4dead2; \
     fi
 
-# Compile bundled panel stats plugin when SourceMod is installed
+# Compile the bundled panel stats and runtime configuration bridge
 COPY plugins/l4d2_panel_stats.sp /tmp/l4d2_panel_stats.sp
 RUN if [ "${INSTALL_SOURCEMOD}" = "true" ] && [ -d /server/left4dead2/addons/sourcemod/scripting ]; then \
         spcomp_bin=""; \
