@@ -17,19 +17,36 @@ type queryInfo struct {
 	Reachable  bool   `json:"query_reachable"`
 }
 
-func queryTarget(bind, port string) string {
+func queryTargets(bind, port string) []string {
 	addr, err := netip.ParseAddr(bind)
 	p, portErr := strconv.ParseUint(port, 10, 16)
 	if err != nil || portErr != nil || p == 0 {
-		return ""
+		return nil
 	}
 	addr = addr.Unmap()
 	if addr == netip.IPv4Unspecified() {
-		addr = netip.AddrFrom4([4]byte{127, 0, 0, 1})
-	} else if addr == netip.IPv6Unspecified() {
+		var targets []string
+		if addrs, err := net.InterfaceAddrs(); err == nil {
+			for _, a := range addrs {
+				ipNet, ok := a.(*net.IPNet)
+				if !ok || ipNet.IP.IsLoopback() {
+					continue
+				}
+				if ip4 := ipNet.IP.To4(); ip4 != nil {
+					if parsed, ok := netip.AddrFromSlice(ip4); ok {
+						targets = append(targets, netip.AddrPortFrom(parsed, uint16(p)).String())
+						break
+					}
+				}
+			}
+		}
+		targets = append(targets, netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), uint16(p)).String())
+		return targets
+	}
+	if addr == netip.IPv6Unspecified() {
 		addr = netip.IPv6Loopback()
 	}
-	return netip.AddrPortFrom(addr, uint16(p)).String()
+	return []string{netip.AddrPortFrom(addr, uint16(p)).String()}
 }
 
 func queryServer(ctx context.Context, target string) queryInfo {
@@ -89,8 +106,8 @@ func parseInfo(payload []byte) queryInfo {
 	return queryInfo{Map: string(fields[1]), Players: int(payload[2]), MaxPlayers: int(payload[3]), ServerName: string(fields[0]), Reachable: true}
 }
 
-func (s *supervisor) pollQuery(ctx context.Context, target string) {
-	if target == "" {
+func (s *supervisor) pollQuery(ctx context.Context, targets []string) {
+	if len(targets) == 0 {
 		return
 	}
 	ticker := time.NewTicker(2 * time.Second)
@@ -98,7 +115,13 @@ func (s *supervisor) pollQuery(ctx context.Context, target string) {
 	for {
 		status, child := s.status()
 		if child != nil && status.State == "running" {
-			info := queryServer(ctx, target)
+			var info queryInfo
+			for _, target := range targets {
+				info = queryServer(ctx, target)
+				if info.Reachable {
+					break
+				}
+			}
 			s.mu.Lock()
 			if s.child == child && s.state == "running" {
 				s.query = info
