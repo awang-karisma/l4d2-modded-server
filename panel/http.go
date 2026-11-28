@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -51,6 +52,9 @@ func (p *panel) start() error {
 		return err
 	}
 	p.pending = false
+	if p.game != nil {
+		p.game.broadcastMods()
+	}
 	return nil
 }
 
@@ -64,6 +68,8 @@ func (p *panel) handler(password string) http.Handler {
 		status, _ := p.game.status()
 		writeJSON(w, http.StatusOK, status)
 	}))
+	mux.HandleFunc("/api/events", readOnly(p.eventsStream))
+	mux.HandleFunc("/api/console", p.mutation(p.consoleAction))
 	mux.HandleFunc("/api/logs", readOnly(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, struct {
 			Lines []string `json:"lines"`
@@ -362,6 +368,9 @@ func (p *panel) modAction(w http.ResponseWriter, r *http.Request) {
 	default:
 		if changed {
 			p.pending = true
+			if p.game != nil {
+				p.game.broadcastMods()
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -380,4 +389,109 @@ func (p *panel) rankings(w http.ResponseWriter, r *http.Request) {
 		Players []rankedPlayer `json:"players"`
 		Dropped uint64         `json:"dropped_events"`
 	}{players, p.stats.dropped.Load()})
+}
+
+var (
+	eventsKeepalive    = 15 * time.Second
+	eventsWriteTimeout = 5 * time.Second
+)
+
+func (p *panel) eventsStream(w http.ResponseWriter, r *http.Request) {
+	controller := http.NewResponseController(w)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.Header().Set("Cache-Control", "no-cache")
+
+	writeRaw := func(msg string) bool {
+		if err := controller.SetWriteDeadline(time.Now().Add(eventsWriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return false
+		}
+		if _, err := io.WriteString(w, msg); err != nil {
+			return false
+		}
+		if err := controller.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return false
+		}
+		if err := controller.SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return false
+		}
+		return true
+	}
+
+	writeEvent := func(name string, data []byte) bool {
+		if err := controller.SetWriteDeadline(time.Now().Add(eventsWriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return false
+		}
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, data); err != nil {
+			return false
+		}
+		if err := controller.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return false
+		}
+		if err := controller.SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return false
+		}
+		return true
+	}
+
+	ch, unsubscribe := p.game.subscribe()
+	defer unsubscribe()
+
+	status, _ := p.game.status()
+	statusJSON, err := json.Marshal(status)
+	if err != nil || !writeEvent("status", statusJSON) {
+		return
+	}
+
+	logsJSON, err := json.Marshal(struct {
+		Lines []string `json:"lines"`
+	}{Lines: p.game.logs.snapshot()})
+	if err != nil || !writeEvent("logs", logsJSON) {
+		return
+	}
+
+	ticker := time.NewTicker(eventsKeepalive)
+	defer ticker.Stop()
+
+	var appDone <-chan struct{}
+	if p.ctx != nil {
+		appDone = p.ctx.Done()
+	}
+
+	for {
+		select {
+		case <-appDone:
+			return
+		case <-r.Context().Done():
+			return
+		case ev := <-ch:
+			if !writeEvent(ev.name, ev.data) {
+				return
+			}
+		case <-ticker.C:
+			if !writeRaw(": keepalive\n\n") {
+				return
+			}
+		}
+	}
+}
+
+func (p *panel) consoleAction(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Command string `json:"command"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	if len(body.Command) == 0 || len(body.Command) > 512 || strings.ContainsAny(body.Command, "\r\n\x00") {
+		writeError(w, http.StatusBadRequest, "invalid console command")
+		return
+	}
+	if err := p.game.consoleCommand(body.Command); errors.Is(err, errNotRunning) {
+		writeError(w, http.StatusConflict, err.Error())
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+	} else {
+		w.WriteHeader(http.StatusNoContent)
+	}
 }

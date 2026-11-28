@@ -147,6 +147,7 @@ func (s *supervisor) pollQuery(ctx context.Context, target string) {
 			s.mu.Lock()
 			if s.child == child && s.state == "running" {
 				s.query = info
+				s.broadcastStatusLocked()
 			}
 			s.mu.Unlock()
 		}

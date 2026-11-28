@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRequestGuards(t *testing.T) {
@@ -333,6 +337,240 @@ func TestSupervisorRCONPasswordGeneration(t *testing.T) {
 	sEnv := newSupervisor(launchConfig{}, nil)
 	if sEnv.rconPassword != "custom-env-password" {
 		t.Fatalf("expected custom-env-password, got %q", sEnv.rconPassword)
+	}
+}
+
+func TestConsoleAction(t *testing.T) {
+	// 1. Validation and 409 when stopped
+	p := &panel{game: &supervisor{state: "stopped"}, ctx: t.Context()}
+	handler := p.handler("")
+
+	request := func(body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/console", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Host = "localhost"
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+
+	for _, tc := range []struct {
+		name   string
+		body   string
+		status int
+	}{
+		{"empty command", `{"command":""}`, 400},
+		{"too long command", fmt.Sprintf(`{"command":"%s"}`, strings.Repeat("x", 513)), 400},
+		{"newline in command", `{"command":"status\n"}`, 400},
+		{"carriage return in command", `{"command":"status\r"}`, 400},
+		{"null byte in command", `{"command":"status\u0000"}`, 400},
+		{"stopped returns 409", `{"command":"status"}`, 409},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := request(tc.body)
+			if w.Code != tc.status {
+				t.Fatalf("got status %d, want %d: %s", w.Code, tc.status, w.Body.String())
+			}
+			if tc.status == 409 {
+				var errResp struct {
+					Error string `json:"error"`
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &errResp); err != nil || errResp.Error != "game process is not running" {
+					t.Fatalf("unexpected error response: %s", w.Body.String())
+				}
+			}
+		})
+	}
+
+	// 2. Command delivery when running
+	dir := t.TempDir()
+	command := filepath.Join(dir, "game")
+	file(t, command, []byte(`#!/bin/sh
+for fd in 0 1 2; do
+  [ -t "$fd" ] || exit 2
+done
+printf 'online\n'
+while IFS= read -r line; do
+  printf 'fixture: %s\n' "$line"
+  if [ "$line" = 'quit' ]; then
+    exit 0
+  fi
+done
+`), 0700)
+	launch := launchConfig{serverDir: dir, gameDir: filepath.Join(dir, "left4dead2"), modsDir: filepath.Join(dir, "mods"), configDir: filepath.Join(dir, "config"), binary: command}
+	game := newSupervisor(launch, nil)
+	game.rconPassword = "fixture-rcon-pass"
+	if err := game.start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = game.stop(false) })
+
+	panelRunning := &panel{game: game, ctx: t.Context()}
+	handlerRunning := panelRunning.handler("")
+
+	reqRunning := func(body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/console", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Host = "localhost"
+		w := httptest.NewRecorder()
+		handlerRunning.ServeHTTP(w, r)
+		return w
+	}
+
+	w := reqRunning(`{"command":"echo hello"}`)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 No Content, got %d: %s", w.Code, w.Body.String())
+	}
+	if !slices.Contains(game.logs.snapshot(), "> echo hello") {
+		t.Fatalf("expected log to contain '> echo hello', got: %q", game.logs.snapshot())
+	}
+
+	// Redaction test: command with secret
+	w = reqRunning(`{"command":"rcon_password fixture-rcon-pass"}`)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 No Content, got %d: %s", w.Code, w.Body.String())
+	}
+	logs := game.logs.snapshot()
+	if !slices.Contains(logs, "> rcon_password [redacted]") {
+		t.Fatalf("expected redacted log, got: %q", logs)
+	}
+	for _, l := range logs {
+		if strings.Contains(l, "fixture-rcon-pass") {
+			t.Fatalf("secret leaked into log: %s", l)
+		}
+	}
+}
+
+func TestEventsStream(t *testing.T) {
+	eventsKeepalive = 50 * time.Millisecond
+	defer func() { eventsKeepalive = 15 * time.Second }()
+
+	game := newSupervisor(launchConfig{}, nil)
+	game.logs.add("[panel] Initial backlog line")
+
+	p := &panel{game: game, ctx: t.Context()}
+	server := httptest.NewServer(p.handler(""))
+	defer server.Close()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", res.StatusCode)
+	}
+	if res.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("expected Content-Type text/event-stream, got %q", res.Header.Get("Content-Type"))
+	}
+	if res.Header.Get("X-Accel-Buffering") != "no" {
+		t.Fatalf("expected X-Accel-Buffering no, got %q", res.Header.Get("X-Accel-Buffering"))
+	}
+	if res.Header.Get("Cache-Control") != "no-cache" {
+		t.Fatalf("expected Cache-Control no-cache, got %q", res.Header.Get("Cache-Control"))
+	}
+
+	scanner := bufio.NewScanner(res.Body)
+
+	readEvent := func() (string, string) {
+		t.Helper()
+		var evName, evData string
+		for scanner.Scan() {
+			line := scanner.Text()
+			if line == "" {
+				if evName != "" || evData != "" {
+					return evName, evData
+				}
+				continue
+			}
+			if strings.HasPrefix(line, ":") {
+				return "comment", strings.TrimPrefix(line, ": ")
+			}
+			if strings.HasPrefix(line, "event: ") {
+				evName = strings.TrimPrefix(line, "event: ")
+			} else if strings.HasPrefix(line, "data: ") {
+				evData = strings.TrimPrefix(line, "data: ")
+			}
+		}
+		if err := scanner.Err(); err != nil && !errors.Is(err, io.EOF) {
+			t.Fatalf("scanner error: %v", err)
+		}
+		return evName, evData
+	}
+
+	// 1. Initial status event
+	name, data := readEvent()
+	if name != "status" {
+		t.Fatalf("expected event 'status', got %q (%q)", name, data)
+	}
+	var status gameStatus
+	if err := json.Unmarshal([]byte(data), &status); err != nil || status.State != "stopped" {
+		t.Fatalf("unexpected status event data: %s", data)
+	}
+
+	// 2. Initial logs event
+	name, data = readEvent()
+	if name != "logs" {
+		t.Fatalf("expected event 'logs', got %q (%q)", name, data)
+	}
+	var logsPayload struct {
+		Lines []string `json:"lines"`
+	}
+	if err := json.Unmarshal([]byte(data), &logsPayload); err != nil || !slices.Contains(logsPayload.Lines, "[panel] Initial backlog line") {
+		t.Fatalf("unexpected logs event data: %s", data)
+	}
+
+	// 3. Real-time log broadcast
+	game.logs.add("[panel] Live broadcast test")
+	name, data = readEvent()
+	if name != "log" {
+		t.Fatalf("expected event 'log', got %q (%q)", name, data)
+	}
+	var logPayload struct {
+		Line string `json:"line"`
+	}
+	if err := json.Unmarshal([]byte(data), &logPayload); err != nil || logPayload.Line != "[panel] Live broadcast test" {
+		t.Fatalf("unexpected log event data: %s", data)
+	}
+	// 4. Mods event broadcast
+	game.broadcastMods()
+	name, data = readEvent()
+	if name != "mods" || data != "{}" {
+		t.Fatalf("expected event 'mods' with '{}', got %q (%q)", name, data)
+	}
+
+	// 5. Status event broadcast
+	game.broadcastStatus()
+	name, data = readEvent()
+	if name != "status" {
+		t.Fatalf("expected event 'status', got %q (%q)", name, data)
+	}
+
+	// 6. Keepalive
+	for {
+		name, data = readEvent()
+		if name == "comment" && strings.Contains(data, "keepalive") {
+			break
+		}
+	}
+
+	// 5. Clean disconnect
+	if game.subscriberCount() != 1 {
+		t.Fatalf("expected 1 subscriber, got %d", game.subscriberCount())
+	}
+	res.Body.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for game.subscriberCount() > 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if game.subscriberCount() != 0 {
+		t.Fatalf("expected 0 subscribers after disconnect, got %d", game.subscriberCount())
 	}
 }
 

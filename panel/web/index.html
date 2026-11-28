@@ -23,10 +23,11 @@
     <div class="layout">
       <nav class="index" aria-label="Server tools">
         <a href="#server" data-view="server" aria-current="page"><span>01</span> Server</a>
-        <a href="#maps" data-view="maps"><span>02</span> Maps</a>
-        <a href="#mods" data-view="mods"><span>03</span> Mods</a>
-        <a href="#rankings" data-view="rankings"><span>04</span> Rankings</a>
-        <a href="#config" data-view="config"><span>05</span> Config</a>
+        <a href="#console" data-view="console"><span>02</span> Console</a>
+        <a href="#maps" data-view="maps"><span>03</span> Maps</a>
+        <a href="#mods" data-view="mods"><span>04</span> Mods</a>
+        <a href="#rankings" data-view="rankings"><span>05</span> Rankings</a>
+        <a href="#config" data-view="config"><span>06</span> Config</a>
       </nav>
 
       <main id="workspace" tabindex="-1">
@@ -65,8 +66,40 @@
                 <pre id="log-lines" hidden></pre>
               </div>
               <footer class="console-footer">Read-only &middot; Latest 300 lines</footer>
+              <form id="server-console-form" class="console-command-form">
+                <input type="text" id="server-console-input" name="command" placeholder="Send command (e.g. status)..." autocomplete="off" spellcheck="false" required>
+                <button type="submit" id="server-console-submit" class="primary">Send</button>
+              </form>
+              <p class="feedback" id="server-console-feedback" role="status"></p>
             </section>
           </div>
+        </section>
+        <section id="view-console" aria-labelledby="title-console" hidden>
+          <header class="view-heading">
+            <div><h1 id="title-console">Console</h1><p>Live interactive server console.</p></div>
+          </header>
+          <div class="console-toolbar">
+            <label for="console-filter">Filter</label>
+            <input type="search" id="console-filter" placeholder="Filter output lines..." autocomplete="off">
+            <label class="console-toggle"><input type="checkbox" id="console-autoscroll" checked> Auto-scroll</label>
+            <button type="button" id="console-clear">Clear</button>
+          </div>
+          <div class="console-box" id="console-scroll" tabindex="0" aria-label="Live server console">
+            <p class="empty" id="console-message">Loading console output&hellip;</p>
+            <pre id="console-lines" hidden></pre>
+          </div>
+          <form id="console-form" class="console-command-form">
+            <input type="text" id="console-input" name="command" placeholder="Enter server command (e.g. status, sm plugins list, meta list)..." autocomplete="off" spellcheck="false" required>
+            <button type="submit" id="console-submit" class="primary">Send</button>
+          </form>
+          <div class="console-chips" aria-label="Quick commands">
+            <button type="button" class="chip">status</button>
+            <button type="button" class="chip">sm plugins list</button>
+            <button type="button" class="chip">meta list</button>
+            <button type="button" class="chip">version</button>
+            <button type="button" class="chip">stats</button>
+          </div>
+          <p class="feedback" id="console-feedback" role="status"></p>
         </section>
 
         <section id="view-maps" aria-labelledby="title-maps" hidden>

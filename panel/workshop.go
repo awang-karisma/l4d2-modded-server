@@ -521,6 +521,9 @@ func (p *panel) processWorkshopItem(ctx context.Context, job *workshopJob, item 
 		return fail("Failed to publish VPK file", n)
 	}
 	p.pending = true
+	if p.game != nil {
+		p.game.broadcastMods()
+	}
 
 	return workshopItemResult{
 		ID:      cid,

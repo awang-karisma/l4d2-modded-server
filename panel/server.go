@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,15 +25,20 @@ type logRing struct {
 	mu         sync.Mutex
 	lines      [logLines]string
 	next, size int
+	onAdd      func(string)
 }
 
 func (l *logRing) add(line string) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.lines[l.next] = line
 	l.next = (l.next + 1) % logLines
 	if l.size < logLines {
 		l.size++
+	}
+	cb := l.onAdd
+	l.mu.Unlock()
+	if cb != nil {
+		cb(line)
 	}
 }
 
@@ -119,6 +125,10 @@ type gameStatus struct {
 	LastError string `json:"last_error"`
 	queryInfo
 }
+type serverEvent struct {
+	name string
+	data []byte
+}
 
 type supervisor struct {
 	launch           launchConfig
@@ -129,10 +139,127 @@ type supervisor struct {
 	state, lastError string
 	query            queryInfo
 	rconPassword     string
+
+	subMu       sync.Mutex
+	subscribers map[chan serverEvent]struct{}
+}
+
+func (s *supervisor) initLogs() {
+	s.logs.mu.Lock()
+	if s.logs.onAdd == nil {
+		s.logs.onAdd = func(line string) {
+			s.broadcast("log", struct {
+				Line string `json:"line"`
+			}{Line: line})
+		}
+	}
+	s.logs.mu.Unlock()
+}
+
+func (s *supervisor) subscribe() (chan serverEvent, func()) {
+	s.initLogs()
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	if s.subscribers == nil {
+		s.subscribers = make(map[chan serverEvent]struct{})
+	}
+	ch := make(chan serverEvent, 64)
+	s.subscribers[ch] = struct{}{}
+	unsubscribe := func() {
+		s.subMu.Lock()
+		delete(s.subscribers, ch)
+		s.subMu.Unlock()
+	}
+	return ch, unsubscribe
+}
+
+func (s *supervisor) subscriberCount() int {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	return len(s.subscribers)
+}
+
+func (s *supervisor) broadcast(name string, payload any) {
+	var data []byte
+	if raw, ok := payload.([]byte); ok {
+		data = raw
+	} else {
+		var err error
+		data, err = json.Marshal(payload)
+		if err != nil {
+			return
+		}
+	}
+	ev := serverEvent{name: name, data: data}
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	for ch := range s.subscribers {
+		select {
+		case ch <- ev:
+		default:
+		}
+	}
+}
+
+func (s *supervisor) gameStatusLocked() gameStatus {
+	status := gameStatus{State: s.state, LastError: s.lastError, queryInfo: s.query}
+	if child := s.child; child != nil {
+		status.PID = child.cmd.Process.Pid
+		status.Uptime = int64(time.Since(child.started) / time.Second)
+	}
+	return status
+}
+
+func (s *supervisor) broadcastStatusLocked() {
+	status := s.gameStatusLocked()
+	s.broadcast("status", status)
+}
+
+func (s *supervisor) broadcastStatus() {
+	s.mu.Lock()
+	status := s.gameStatusLocked()
+	s.mu.Unlock()
+	s.broadcast("status", status)
+}
+
+func (s *supervisor) broadcastMods() {
+	s.broadcast("mods", struct{}{})
+}
+
+func (s *supervisor) redact(text string) string {
+	if s.rconPassword != "" {
+		text = strings.ReplaceAll(text, s.rconPassword, "[redacted]")
+		text = strings.ReplaceAll(text, hex.EncodeToString([]byte(s.rconPassword)), "[redacted]")
+	}
+	if secret := os.Getenv("SV_PASSWORD"); secret != "" {
+		text = strings.ReplaceAll(text, secret, "[redacted]")
+		text = strings.ReplaceAll(text, hex.EncodeToString([]byte(secret)), "[redacted]")
+	}
+	fields := strings.Fields(text)
+	if len(fields) >= 2 && (fields[0] == "rcon_password" || fields[0] == "sv_password") {
+		return fields[0] + " [redacted]"
+	}
+	return text
+}
+
+func (s *supervisor) consoleCommand(command string) error {
+	s.initLogs()
+	s.mu.Lock()
+	child := s.child
+	s.mu.Unlock()
+	if child == nil {
+		return errNotRunning
+	}
+	if err := child.write(command); err != nil {
+		return err
+	}
+	s.logs.add("> " + s.redact(command))
+	return nil
 }
 
 func newSupervisor(launch launchConfig, stats *statsStore) *supervisor {
 	s := &supervisor{launch: launch, stats: stats, state: "stopped"}
+	s.initLogs()
 	s.initRCONPassword()
 	return s
 }
@@ -158,6 +285,7 @@ func (s *supervisor) start() error {
 	if s.child != nil {
 		return errRunning
 	}
+	s.initLogs()
 	s.initRCONPassword()
 	if err := s.launch.prepare(&s.logs); err != nil {
 		return s.failStart(fmt.Errorf("prepare game files: %w", err))
@@ -196,6 +324,7 @@ func (s *supervisor) start() error {
 	child.cmd = cmd
 	s.child = child
 	s.state, s.lastError = "running", ""
+	s.broadcastStatusLocked()
 	s.logs.add(fmt.Sprintf("[panel] Started game process %d", cmd.Process.Pid))
 	readerDone := make(chan struct{})
 	go func() {
@@ -222,12 +351,14 @@ func (s *supervisor) start() error {
 			s.state = "stopped"
 		}
 		close(child.done)
+		s.broadcastStatusLocked()
 	}()
 	return nil
 }
 
 func (s *supervisor) failStart(err error) error {
 	s.state, s.lastError = "crashed", "Could not start game process: "+err.Error()
+	s.broadcastStatusLocked()
 	s.logs.add("[panel] " + s.lastError)
 	return errors.New(s.lastError)
 }
@@ -253,6 +384,7 @@ func (s *supervisor) stop(restart bool) error {
 	} else {
 		s.state = "stopped"
 	}
+	s.broadcastStatusLocked()
 	s.mu.Unlock()
 	if child == nil {
 		return nil
@@ -303,10 +435,5 @@ func (s *supervisor) changeMap(name string) error {
 func (s *supervisor) status() (gameStatus, *gameProcess) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	status := gameStatus{State: s.state, LastError: s.lastError, queryInfo: s.query}
-	if child := s.child; child != nil {
-		status.PID = child.cmd.Process.Pid
-		status.Uptime = int64(time.Since(child.started) / time.Second)
-	}
-	return status, s.child
+	return s.gameStatusLocked(), s.child
 }

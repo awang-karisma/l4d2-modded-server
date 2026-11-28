@@ -2,7 +2,7 @@
 
 const byId = id => document.getElementById(id);
 const nav = [...document.querySelectorAll('[data-view]')];
-const sections = ['server', 'maps', 'mods', 'rankings', 'config'];
+const sections = ['server', 'console', 'maps', 'mods', 'rankings', 'config'];
 const inflight = new Map();
 const data = {};
 const errors = {};
@@ -12,6 +12,9 @@ let view;
 let busy = false;
 let workshopSubmitting = false;
 let workshopSource;
+let eventsSource;
+const commandHistory = [];
+let historyIndex = -1;
 let workshopConnection = 'connecting';
 let renderedWorkshop;
 let knownWorkshopJobs = new Set();
@@ -20,6 +23,7 @@ let renderedMaps = '';
 let renderedMods;
 let renderedRankings;
 let renderedLogs = '';
+let renderedConsoleLogs = '';
 let configBusy = false;
 let configDraft = null;
 let configSaved = {};
@@ -105,7 +109,12 @@ function showView() {
     else link.removeAttribute('aria-current');
   }
   document.title = `${view[0].toUpperCase()}${view.slice(1)} / Field Ledger`;
-  load(view === 'server' ? 'logs' : view);
+  if (view === 'server' || view === 'console') {
+    if (!data.logs) load('logs');
+    else renderLogs();
+  } else {
+    load(view);
+  }
 }
 
 function uptime(seconds) {
@@ -194,6 +203,28 @@ function renderLogs() {
     renderedLogs = output;
     pre.textContent = output;
     if (end) scroll.scrollTop = scroll.scrollHeight;
+  }
+
+  const consolePre = byId('console-lines');
+  const consoleScroll = byId('console-scroll');
+  const filter = byId('console-filter').value.trim().toLowerCase();
+  const filtered = lines ? (filter ? lines.filter(line => line.toLowerCase().includes(filter)) : lines) : null;
+  const autoScroll = byId('console-autoscroll').checked || (consoleScroll.scrollHeight - consoleScroll.scrollTop - consoleScroll.clientHeight <= 16);
+  message(
+    'console-message',
+    error ? `Console unavailable: ${error}`
+      : !filtered ? 'Loading console output\u2026'
+      : filtered.length ? ''
+      : filter ? 'No matching console lines.'
+      : 'No output yet. Start the server to see its console.',
+    error ? 'error' : '',
+  );
+  consolePre.hidden = !filtered?.length;
+  const consoleOutput = filtered?.join('\n') || '';
+  if (consoleOutput !== renderedConsoleLogs) {
+    renderedConsoleLogs = consoleOutput;
+    consolePre.textContent = consoleOutput;
+    if (autoScroll) consoleScroll.scrollTop = consoleScroll.scrollHeight;
   }
 }
 
@@ -586,20 +617,111 @@ byId('map-filter').addEventListener('input', () => {
   updateButtons();
 });
 window.addEventListener('hashchange', showView);
-window.addEventListener('pagehide', () => { workshopSource?.close(); workshopSource = undefined; });
-window.addEventListener('pageshow', connectWorkshop);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+window.addEventListener('pagehide', () => {
+  workshopSource?.close();
+  workshopSource = undefined;
+  eventsSource?.close();
+  eventsSource = undefined;
+});
+window.addEventListener('pageshow', () => {
+  connectWorkshop();
+  connectEvents();
+});
 
-function tick() {
-  if (document.hidden) return;
-  load('status');
-  if (view === 'server') load('logs');
+function connectEvents() {
+  if (eventsSource) return;
+  eventsSource = new EventSource('/api/events');
+  eventsSource.addEventListener('open', () => {
+    errors.status = null;
+    renderStatus();
+    updateButtons();
+  });
+  eventsSource.addEventListener('error', () => {
+    errors.status = 'Event stream disconnected. Reconnecting\u2026';
+    renderStatus();
+    updateButtons();
+  });
+  eventsSource.addEventListener('status', event => {
+    errors.status = null;
+    data.status = JSON.parse(event.data);
+    renderStatus();
+    updateButtons();
+  });
+  eventsSource.addEventListener('logs', event => {
+    const payload = JSON.parse(event.data);
+    errors.logs = null;
+    data.logs = { lines: Array.isArray(payload.lines) ? payload.lines : [] };
+    renderLogs();
+  });
+  eventsSource.addEventListener('log', event => {
+    const payload = JSON.parse(event.data);
+    if (typeof payload.line !== 'string') return;
+    if (!data.logs) data.logs = { lines: [] };
+    data.logs.lines.push(payload.line);
+    if (data.logs.lines.length > 1000) data.logs.lines.splice(0, data.logs.lines.length - 1000);
+    errors.logs = null;
+    renderLogs();
+  });
+  eventsSource.addEventListener('mods', () => {
+    load('mods');
+  });
 }
+
+async function sendConsoleCommand(rawCommand, feedbackId, inputEl) {
+  const command = rawCommand.trim();
+  if (!command) return;
+  if (commandHistory[commandHistory.length - 1] !== command) commandHistory.push(command);
+  historyIndex = commandHistory.length;
+  message(feedbackId, `Sending: ${command}\u2026`, 'wait');
+  try {
+    await api('console', { command });
+    message(feedbackId, `Sent: ${command}`);
+    if (inputEl) inputEl.value = '';
+  } catch (error) {
+    message(feedbackId, errorText(error), 'error');
+  }
+}
+
+byId('console-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const input = byId('console-input');
+  sendConsoleCommand(input.value, 'console-feedback', input);
+});
+byId('server-console-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const input = byId('server-console-input');
+  sendConsoleCommand(input.value, 'server-console-feedback', input);
+});
+byId('console-input').addEventListener('keydown', event => {
+  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+  if (!commandHistory.length) return;
+  event.preventDefault();
+  if (event.key === 'ArrowUp') {
+    historyIndex = Math.max(0, historyIndex === -1 ? commandHistory.length - 1 : historyIndex - 1);
+  } else {
+    historyIndex = Math.min(commandHistory.length, historyIndex + 1);
+  }
+  event.target.value = historyIndex < commandHistory.length ? commandHistory[historyIndex] : '';
+});
+for (const chip of document.querySelectorAll('.chip')) {
+  chip.addEventListener('click', () => {
+    const input = byId('console-input');
+    input.value = chip.textContent;
+    sendConsoleCommand(input.value, 'console-feedback', input);
+  });
+}
+byId('console-filter').addEventListener('input', renderLogs);
+byId('console-autoscroll').addEventListener('change', event => {
+  if (event.target.checked) {
+    const scroll = byId('console-scroll');
+    scroll.scrollTop = scroll.scrollHeight;
+  }
+});
+byId('console-clear').addEventListener('click', () => {
+  data.logs = { lines: [] };
+  renderLogs();
+});
 
 showView();
 connectWorkshop();
-tick();
-setInterval(tick, 2000);
-setInterval(() => {
-  if (!document.hidden && !busy && ['rankings', 'mods'].includes(view)) load(view);
-}, 10000);
+connectEvents();
