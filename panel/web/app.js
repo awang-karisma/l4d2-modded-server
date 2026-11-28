@@ -24,7 +24,7 @@ let configBusy = false;
 let configDraft = null;
 let configSaved = {};
 let configEdited = new Set();
-const configNames = ['hostname', 'sv_region', 'sv_steamgroup', 'sv_steamgroup_exclusive', 'z_difficulty', 'sv_gametypes', 'sv_consistency', 'sv_pure', 'sv_allow_lobby_connect_only', 'sv_cheats', 'sv_alltalk', 'sv_voiceenable', 'sv_logbans', 'sv_logecho', 'sv_logfile', 'sv_log_onefile'];
+const configNames = ['hostname', 'sv_region', 'sv_steamgroup', 'sv_steamgroup_exclusive', 'z_difficulty', 'sv_gametypes', 'sv_consistency', 'sv_allow_lobby_connect_only', 'sv_cheats', 'sv_alltalk', 'sv_voiceenable', 'sv_logbans', 'sv_logecho', 'sv_logfile', 'sv_log_onefile'];
 
 function node(tag, value, className) {
   const el = document.createElement(tag);

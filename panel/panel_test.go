@@ -71,14 +71,17 @@ func TestProcessStatsAndMap(t *testing.T) {
 	}
 	command := filepath.Join(dir, "game")
 	file(t, command, []byte(`#!/bin/sh
-printf 'online\n[L4D2STATS/1] special 76561197960265729 416461 1\n'
-while IFS= read -r line; do
-  printf '%s\n' "$line"
-  if [ "$line" = 'quit' ]; then
-    printf '[L4D2STATS/1] finale 76561197960265729 - 0'
-    exit 0
-  fi
-done
+	for fd in 0 1 2; do
+	  [ -t "$fd" ] || { printf 'fixture fd %s is not a terminal\n' "$fd" >&2; exit 2; }
+	done
+	printf 'online\n[L4D2STATS/1] special 76561197960265729 416461 1\n'
+	while IFS= read -r line; do
+	  printf 'fixture received: %s\n' "$line"
+	  if [ "$line" = 'quit' ]; then
+	    printf '[L4D2STATS/1] finale 76561197960265729 - 0'
+	    exit 0
+	  fi
+	done
 `), 0700)
 	launch := launchConfig{serverDir: dir, gameDir: filepath.Join(dir, "left4dead2"), modsDir: filepath.Join(dir, "mods"), configDir: filepath.Join(dir, "config"), binary: command}
 	game := &supervisor{launch: launch, stats: stats, state: "stopped"}
@@ -96,7 +99,7 @@ done
 		t.Fatal(err)
 	}
 	logs := game.logs.snapshot()
-	if !slices.Contains(logs, "changelevel c1m1_hotel") || !slices.Contains(logs, "quit") || strings.Contains(strings.Join(logs, "\n"), statsPrefix) {
+	if !slices.Contains(logs, "fixture received: changelevel c1m1_hotel") || !slices.Contains(logs, "fixture received: quit") || slices.Contains(logs, "changelevel c1m1_hotel") || slices.Contains(logs, "quit") || strings.Contains(strings.Join(logs, "\n"), statsPrefix) {
 		t.Fatalf("unexpected console lines: %q", logs)
 	}
 	if status, _ := game.status(); status.State != "stopped" || status.PID != 0 {

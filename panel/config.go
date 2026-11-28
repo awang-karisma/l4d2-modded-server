@@ -17,21 +17,27 @@ import (
 
 const configPrefix = "[L4D2CFG/1]"
 
+const (
+	bridgeReplyTimeout        = 1200 * time.Millisecond
+	bridgeStartupReplyTimeout = 30 * time.Second
+	bridgeLateReplyGrace      = time.Minute
+)
+
 var configDefaults = map[string]string{
-	"sv_consistency": "0", "sv_pure": "0", "sv_allow_lobby_connect_only": "0",
+	"sv_consistency": "0", "sv_allow_lobby_connect_only": "0",
 	"sv_cheats": "0", "sv_alltalk": "0", "sv_voiceenable": "1",
 	"sv_logbans": "1", "sv_logecho": "1", "sv_logfile": "1", "sv_log_onefile": "0",
 }
 var configEnv = map[string]string{
 	"hostname": "HOSTNAME", "sv_region": "SV_REGION", "sv_steamgroup": "SV_STEAMGROUP",
 	"sv_steamgroup_exclusive": "SV_STEAMGROUP_EXCLUSIVE", "z_difficulty": "Z_DIFFICULTY", "sv_gametypes": "SV_GAMETYPES",
-	"sv_consistency": "SV_CONSISTENCY", "sv_pure": "SV_PURE", "sv_allow_lobby_connect_only": "SV_ALLOW_LOBBY_CONNECT_ONLY",
+	"sv_consistency": "SV_CONSISTENCY", "sv_allow_lobby_connect_only": "SV_ALLOW_LOBBY_CONNECT_ONLY",
 	"sv_cheats": "SV_CHEATS", "sv_alltalk": "SV_ALLTALK", "sv_voiceenable": "SV_VOICEENABLE", "sv_logbans": "SV_LOGBANS",
 	"sv_logecho": "SV_LOGECHO", "sv_logfile": "SV_LOGFILE", "sv_log_onefile": "SV_LOG_ONEFILE",
 }
 var configAllowed = map[string]bool{
 	"hostname": true, "sv_region": true, "sv_steamgroup": true, "sv_steamgroup_exclusive": true,
-	"z_difficulty": true, "sv_gametypes": true, "sv_consistency": true, "sv_pure": true,
+	"z_difficulty": true, "sv_gametypes": true, "sv_consistency": true,
 	"sv_allow_lobby_connect_only": true, "sv_cheats": true, "sv_alltalk": true, "sv_voiceenable": true,
 	"sv_logbans": true, "sv_logecho": true, "sv_logfile": true, "sv_log_onefile": true,
 }
@@ -137,61 +143,107 @@ func saveConfig(db *sql.DB, values map[string]string) error {
 
 type configReply struct{ name, status, value string }
 type configBridge struct {
-	mu        sync.Mutex
-	op        sync.Mutex
-	pending   map[string]chan configReply
-	ready     bool
-	applying  int
-	live      map[string]string
-	lastError string
+	mu                  sync.Mutex
+	op                  sync.Mutex
+	pending             map[string]chan configReply
+	lateStartupReplies  map[string]time.Time
+	ready               bool
+	phase               configBridgePhase
+	applying            int
+	live                map[string]string
+	lastError           string
 }
 
-func (b *configBridge) receive(line string, s *supervisor, child *gameProcess) {
-	if line == configPrefix+" ready" {
+type configBridgePhase uint8
+
+const (
+	configBridgeStartup configBridgePhase = iota
+	configBridgeRuntime
+)
+
+type bridgeFrameStatus uint8
+
+const (
+	bridgeFrameAccepted bridgeFrameStatus = iota
+	bridgeFrameInvalid
+	bridgeFrameUnknown
+	bridgeFrameLateStartup
+)
+
+func (s bridgeFrameStatus) diagnostic() string {
+	switch s {
+	case bridgeFrameInvalid:
+		return "invalid reply metadata"
+	case bridgeFrameUnknown:
+		return "unknown reply metadata"
+	case bridgeFrameLateStartup:
+		return "late startup reply"
+	default:
+		return ""
+	}
+}
+
+func (b *configBridge) receive(line string, s *supervisor, child *gameProcess) bridgeFrameStatus {
+	switch line {
+	case configPrefix + " ready startup":
 		b.mu.Lock()
 		b.ready = true
+		b.phase = configBridgeStartup
 		b.applying++
 		b.live = nil
 		b.lastError = ""
 		b.mu.Unlock()
 		go s.applyConfig(child)
-		return
+		return bridgeFrameAccepted
+	case configPrefix + " ready runtime", configPrefix + " ready":
+		b.mu.Lock()
+		b.ready = true
+		b.phase = configBridgeRuntime
+		b.mu.Unlock()
+		return bridgeFrameAccepted
 	}
 	f := strings.Fields(line)
 	if len(f) != 5 || f[0] != configPrefix || len(f[1]) != 32 {
-		return
+		return bridgeFrameInvalid
 	}
 	if _, err := hex.DecodeString(f[1]); err != nil || strings.ToLower(f[1]) != f[1] {
-		return
+		return bridgeFrameInvalid
 	}
 	if !configAllowed[f[2]] && f[2] != "rcon_password" && f[2] != "sv_password" {
-		return
+		return bridgeFrameUnknown
 	}
 	if f[3] != "ok" && f[3] != "missing" && f[3] != "denied" && f[3] != "invalid" {
-		return
+		return bridgeFrameUnknown
 	}
 	value := ""
 	if f[4] != "-" {
 		raw, err := hex.DecodeString(f[4])
 		if err != nil || !validConfigValue(string(raw)) {
-			return
+			return bridgeFrameInvalid
 		}
 		value = string(raw)
 	}
 	b.mu.Lock()
 	ch := b.pending[f[1]]
-	b.mu.Unlock()
-	if ch != nil {
-		select {
-		case ch <- configReply{f[2], f[3], value}:
-		default:
+	if ch == nil {
+		if expires, late := b.lateStartupReplies[f[1]]; late && time.Now().Before(expires) {
+			b.mu.Unlock()
+			return bridgeFrameLateStartup
 		}
+		b.mu.Unlock()
+		return bridgeFrameUnknown
 	}
+	b.mu.Unlock()
+	select {
+	case ch <- configReply{f[2], f[3], value}:
+	default:
+	}
+	return bridgeFrameAccepted
 }
 func (s *supervisor) configCommand(child *gameProcess, action, name, value string) (string, error) {
 	b := child.bridge
 	b.mu.Lock()
-	ready := b.ready
+	ready, phase := b.ready, b.phase
 	b.mu.Unlock()
 	if !ready {
 		return "", errors.New("configuration bridge unavailable or not ready")
@@ -208,7 +260,27 @@ func (s *supervisor) configCommand(child *gameProcess, action, name, value strin
 	}
 	b.pending[nonce] = ch
 	b.mu.Unlock()
-	defer func() { b.mu.Lock(); delete(b.pending, nonce); b.mu.Unlock() }()
+	timeout := bridgeReplyTimeout
+	if phase == configBridgeStartup {
+		timeout = bridgeStartupReplyTimeout
+	}
+	timedOut := false
+	defer func() {
+		b.mu.Lock()
+		delete(b.pending, nonce)
+		if phase == configBridgeStartup && timedOut {
+			if b.lateStartupReplies == nil {
+				b.lateStartupReplies = map[string]time.Time{}
+			}
+			b.lateStartupReplies[nonce] = time.Now().Add(bridgeLateReplyGrace)
+		}
+		for nonce, expires := range b.lateStartupReplies {
+			if time.Now().After(expires) {
+				delete(b.lateStartupReplies, nonce)
+			}
+		}
+		b.mu.Unlock()
+	}()
 	encoded := hex.EncodeToString([]byte(value))
 	if encoded == "" {
 		encoded = "-"
@@ -227,7 +299,7 @@ func (s *supervisor) configCommand(child *gameProcess, action, name, value strin
 	if err != nil {
 		return "", errors.New("could not send configuration command")
 	}
-	timer := time.NewTimer(1200 * time.Millisecond)
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case reply := <-ch:
@@ -241,6 +313,7 @@ func (s *supervisor) configCommand(child *gameProcess, action, name, value strin
 	case <-child.done:
 		return "", errNotRunning
 	case <-timer.C:
+		timedOut = true
 		return "", fmt.Errorf("%s: configuration bridge timed out", name)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -54,7 +55,6 @@ type console struct {
 	truncated  bool
 }
 
-// exec uses one copy loop for stdout and stderr when both share this writer.
 func (c *console) Write(data []byte) (int, error) {
 	length := len(data)
 	for len(data) > 0 {
@@ -78,7 +78,9 @@ func (c *console) flush() {
 	line := strings.TrimSuffix(string(c.line), "\r")
 	if strings.HasPrefix(line, configPrefix) || strings.Contains(line, "sm_panel_config ") {
 		if !c.truncated && strings.HasPrefix(line, configPrefix) && c.child != nil {
-			c.child.bridge.receive(line, c.supervisor, c.child)
+			if diagnostic := c.child.bridge.receive(line, c.supervisor, c.child).diagnostic(); diagnostic != "" {
+				c.logs.add("[panel] Config bridge " + diagnostic)
+			}
 		}
 	} else if strings.HasPrefix(line, statsPrefix) {
 		if c.truncated {
@@ -100,11 +102,13 @@ func (c *console) flush() {
 }
 
 type gameProcess struct {
-	cmd     *exec.Cmd
-	stdin   *os.File
-	done    chan struct{}
-	started time.Time
-	bridge  *configBridge
+	cmd       *exec.Cmd
+	console   *os.File
+	consoleFD int
+	writeMu   sync.Mutex
+	done      chan struct{}
+	started   time.Time
+	bridge    *configBridge
 }
 
 type gameStatus struct {
@@ -134,16 +138,12 @@ func (s *supervisor) start() error {
 	if err := s.launch.prepare(&s.logs); err != nil {
 		return s.failStart(fmt.Errorf("prepare game files: %w", err))
 	}
-	input, stdin, err := os.Pipe()
+	master, slave, masterFD, err := openConsolePTY()
 	if err != nil {
-		return s.failStart(err)
+		return s.failStart(fmt.Errorf("open game console: %w", err))
 	}
-	defer input.Close()
-	if err := stdin.SetWriteDeadline(time.Time{}); err != nil {
-		stdin.Close()
-		return s.failStart(err)
-	}
-	child := &gameProcess{stdin: stdin, done: make(chan struct{}), started: time.Now(), bridge: &configBridge{}}
+	defer slave.Close()
+	child := &gameProcess{console: master, consoleFD: masterFD, done: make(chan struct{}), started: time.Now(), bridge: &configBridge{}}
 	out := &console{logs: &s.logs, stats: s.stats, supervisor: s, child: child, line: make([]byte, 0, lineLimit)}
 	for _, key := range []string{"RCON_PASSWORD", "SV_PASSWORD"} {
 		if secret := os.Getenv(key); secret != "" {
@@ -153,26 +153,32 @@ func (s *supervisor) start() error {
 	s.query = queryInfo{}
 	cmd := exec.Command(s.launch.binary, s.launch.args()...)
 	cmd.Dir = s.launch.serverDir
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, out, out
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	for _, variable := range os.Environ() {
 		if !strings.HasPrefix(variable, "PANEL_PASSWORD=") {
 			cmd.Env = append(cmd.Env, variable)
 		}
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {
-		stdin.Close()
+		master.Close()
 		return s.failStart(err)
 	}
 	child.cmd = cmd
 	s.child = child
 	s.state, s.lastError = "running", ""
 	s.logs.add(fmt.Sprintf("[panel] Started game process %d", cmd.Process.Pid))
+	readerDone := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(out, ptyReader{fd: child.consoleFD})
+		out.flush()
+		close(readerDone)
+	}()
 	go func() {
 		err := cmd.Wait()
-		out.flush()
-		stdin.Close()
+		_ = master.Close()
+		<-readerDone
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.child = nil
@@ -199,11 +205,12 @@ func (s *supervisor) failStart(err error) error {
 }
 
 func (p *gameProcess) write(command string) error {
-	if err := p.stdin.SetWriteDeadline(time.Now().Add(500 * time.Millisecond)); err != nil {
-		return err
+	if strings.ContainsAny(command, "\r\n") {
+		return errors.New("invalid console command")
 	}
-	_, err := p.stdin.WriteString(command + "\n")
-	return err
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	return writeConsole(p.consoleFD, []byte(command+"\n"), 500*time.Millisecond)
 }
 
 func (s *supervisor) stop(restart bool) error {

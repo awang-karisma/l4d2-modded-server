@@ -11,13 +11,14 @@ public Plugin myinfo =
 	name = "L4D2 Panel Stats",
 	author = "l4d2server",
 	description = "Emits panel stat events and bridges runtime server configuration",
-	version = "1.1.0",
+	version = "1.1.2",
 	url = ""
 };
 
 public void OnPluginStart()
 {
 	RegServerCmd("sm_panel_config", Command_PanelConfig);
+	PrintToServer("[L4D2CFG/1] ready startup");
 	HookEvent("infected_death", Event_InfectedDeath);
 	HookEvent("player_death", Event_PlayerDeath);
 	HookEvent("witch_killed", Event_WitchKilled);
@@ -27,7 +28,7 @@ public void OnPluginStart()
 
 public void OnConfigsExecuted()
 {
-	PrintToServer("[L4D2CFG/1] ready");
+	PrintToServer("[L4D2CFG/1] ready runtime");
 }
 
 public Action Command_PanelConfig(int args)
@@ -150,7 +151,7 @@ static bool IsAllowedConfigName(const char[] name)
 {
 	static const char allowed[][] = {
 		"hostname", "sv_region", "sv_steamgroup", "sv_steamgroup_exclusive",
-		"z_difficulty", "sv_gametypes", "sv_consistency", "sv_pure",
+		"z_difficulty", "sv_gametypes", "sv_consistency",
 		"sv_allow_lobby_connect_only", "sv_cheats", "sv_alltalk", "sv_voiceenable",
 		"sv_logbans", "sv_logecho", "sv_logfile", "sv_log_onefile",
 		"rcon_password", "sv_password"
