@@ -1,0 +1,59 @@
+services:
+  l4d2:
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        L4D2_TAG: ${L4D2_TAG:-latest}
+        INSTALL_METAMOD: ${INSTALL_METAMOD:-true}
+        INSTALL_SOURCEMOD: ${INSTALL_SOURCEMOD:-true}
+        MMS_BRANCH: ${MMS_BRANCH:-1.12}
+        SM_BRANCH: ${SM_BRANCH:-1.12}
+        MMS_URL: ${MMS_URL:-}
+        SM_URL: ${SM_URL:-}
+        L4D2_UID: ${L4D2_UID:-1000}
+        L4D2_GID: ${L4D2_GID:-1000}
+    image: l4d2server:local
+    container_name: l4d2server
+    restart: unless-stopped
+    stop_grace_period: 15s
+    ports:
+      - "${PORT:-27015}:${PORT:-27015}/udp"
+      - "${PORT:-27015}:${PORT:-27015}/tcp"
+      - "127.0.0.1:${PANEL_PORT:-8080}:8080"
+    environment:
+      PANEL_ADDR: ":8080"
+      PANEL_PASSWORD: ${PANEL_PASSWORD:-}
+      PANEL_AUTOSTART: ${PANEL_AUTOSTART:-true}
+      PANEL_GAME_COMMAND: ${PANEL_GAME_COMMAND:-/usr/local/bin/entrypoint.sh}
+      STATS_DB_PATH: ${STATS_DB_PATH:-/data/rankings.db}
+      BIND_IP: ${BIND_IP:-0.0.0.0}
+      PORT: ${PORT:-27015}
+      CLIENT_PORT: ${CLIENT_PORT:-27005}
+      MAXPLAYERS: ${MAXPLAYERS:-8}
+      TICKRATE: ${TICKRATE:-}
+      START_MAP: ${START_MAP:-c2m1_highway}
+      GAMEMODE: ${GAMEMODE:-coop}
+      SV_LAN: ${SV_LAN:-}
+      HOSTNAME: ${HOSTNAME:-Left 4 Dead 2 Modded Server}
+      RCON_PASSWORD: ${RCON_PASSWORD:-}
+      SV_PASSWORD: ${SV_PASSWORD:-}
+      SV_REGION: ${SV_REGION:-255}
+      SV_STEAMGROUP: ${SV_STEAMGROUP:-}
+      SV_STEAMGROUP_EXCLUSIVE: ${SV_STEAMGROUP_EXCLUSIVE:-}
+      Z_DIFFICULTY: ${Z_DIFFICULTY:-Normal}
+      SV_GAMETYPES: ${SV_GAMETYPES:-}
+      SM_ADMINS: ${SM_ADMINS:-}
+      EXTRA_ARGS: ${EXTRA_ARGS:-}
+    volumes:
+      - ./config:/config:ro
+      - ./mods/addons:/mods/addons
+      - ./mods/sourcemod:/mods/sourcemod
+      - ./mods/cfg:/mods/cfg:ro
+      - l4d2_data:/data
+      - l4d2_logs:/server/left4dead2/logs
+
+volumes:
+  l4d2_data:
+  l4d2_logs:

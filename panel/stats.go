@@ -1,0 +1,252 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"log"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	_ "modernc.org/sqlite"
+)
+
+const (
+	statsPrefix  = "[L4D2STATS/1]"
+	queueSize    = 2048
+	batchSize    = 128
+	steam64Base  = 76561197960265728
+	maxAccountID = 1<<32 - 1
+)
+
+type statEvent struct {
+	id                                                uint64
+	name                                              string
+	points, common, special, headshot, revive, finale int
+}
+
+func parseStat(line string) (statEvent, bool) {
+	var event statEvent
+	rest, ok := strings.CutPrefix(line, statsPrefix+" ")
+	if !ok {
+		return event, false
+	}
+	kind, rest, _ := strings.Cut(rest, " ")
+	id, rest, _ := strings.Cut(rest, " ")
+	name, flag, _ := strings.Cut(rest, " ")
+	if (flag != "0" && flag != "1") || len(id) != 17 || id[0] != '7' {
+		return event, false
+	}
+	n, err := strconv.ParseUint(id, 10, 64)
+	if err != nil || n <= steam64Base || n > steam64Base+maxAccountID {
+		return event, false
+	}
+	event.id = n
+	if name != "-" {
+		var decoded [128]byte
+		if len(name) == 0 || len(name) > 2*len(decoded) {
+			return event, false
+		}
+		size, err := hex.Decode(decoded[:], []byte(name))
+		if err != nil || !utf8.Valid(decoded[:size]) || bytes.IndexByte(decoded[:size], 0) >= 0 {
+			return event, false
+		}
+		event.name = string(decoded[:size])
+	}
+	switch kind {
+	case "seen":
+	case "common":
+		event.common, event.points = 1, 1
+	case "special":
+		event.special, event.points = 1, 5
+	case "revive":
+		event.revive, event.points = 1, 5
+	case "finale":
+		event.finale, event.points = 1, 25
+	default:
+		return event, false
+	}
+	if flag == "1" {
+		if event.common+event.special == 0 {
+			return event, false
+		}
+		event.headshot = 1
+		event.points++
+	}
+	return event, true
+}
+
+type statsStore struct {
+	db      *sql.DB
+	queue   chan statEvent
+	done    chan struct{}
+	mu      sync.Mutex
+	closed  bool
+	dropped atomic.Uint64
+}
+
+func openStats(path string) (*statsStore, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
+		return nil, err
+	}
+	dsn := url.URL{Scheme: "file", Path: path, RawQuery: "_pragma=busy_timeout(250)"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	var journal string
+	if err = db.QueryRow("PRAGMA journal_mode=WAL").Scan(&journal); err != nil || journal != "wal" {
+		db.Close()
+		if err == nil {
+			err = fmt.Errorf("unexpected journal mode %q", journal)
+		}
+		return nil, fmt.Errorf("enable SQLite WAL: %w", err)
+	}
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS players (
+		steam_id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+		points INTEGER NOT NULL, common_kills INTEGER NOT NULL,
+		special_kills INTEGER NOT NULL, headshots INTEGER NOT NULL,
+		revives INTEGER NOT NULL, campaigns INTEGER NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS players_rank ON players (points DESC, steam_id ASC);`)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	store := &statsStore{db: db, queue: make(chan statEvent, queueSize), done: make(chan struct{})}
+	go store.writeLoop()
+	return store, nil
+}
+
+func (s *statsStore) offer(line string) {
+	if event, ok := parseStat(line); ok {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !s.closed {
+			select {
+			case s.queue <- event:
+				return
+			default:
+			}
+		}
+	}
+	s.dropped.Add(1)
+}
+
+func (s *statsStore) writeLoop() {
+	defer close(s.done)
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	var events [batchSize]statEvent
+	batch := events[:0]
+	flush := func() {
+		if len(batch) == 0 {
+			return
+		}
+		if err := s.writeBatch(batch); err != nil {
+			s.dropped.Add(uint64(len(batch)))
+			log.Printf("could not save %d ranking events: %v", len(batch), err)
+		}
+		clear(batch)
+		batch = batch[:0]
+	}
+	for {
+		select {
+		case event, ok := <-s.queue:
+			if !ok {
+				flush()
+				return
+			}
+			batch = append(batch, event)
+			if len(batch) == len(events) {
+				flush()
+			}
+		case <-ticker.C:
+			flush()
+		}
+	}
+}
+
+func (s *statsStore) writeBatch(batch []statEvent) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO players
+		(steam_id, name, points, common_kills, special_kills, headshots, revives, campaigns)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(steam_id) DO UPDATE SET
+		name = coalesce(nullif(excluded.name, ''), players.name),
+		points = players.points + excluded.points,
+		common_kills = players.common_kills + excluded.common_kills,
+		special_kills = players.special_kills + excluded.special_kills,
+		headshots = players.headshots + excluded.headshots,
+		revives = players.revives + excluded.revives,
+		campaigns = players.campaigns + excluded.campaigns`)
+	if err != nil {
+		return err
+	}
+	for _, event := range batch {
+		if _, err := stmt.ExecContext(ctx, event.id, event.name, event.points, event.common, event.special, event.headshot, event.revive, event.finale); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *statsStore) close() error {
+	s.mu.Lock()
+	s.closed = true
+	close(s.queue)
+	s.mu.Unlock()
+	<-s.done
+	return s.db.Close()
+}
+
+type rankedPlayer struct {
+	Rank      int    `json:"rank"`
+	SteamID   string `json:"steam_id"`
+	Name      string `json:"name"`
+	Points    int64  `json:"points"`
+	Common    int64  `json:"common_kills"`
+	Special   int64  `json:"special_kills"`
+	Headshots int64  `json:"headshots"`
+	Revives   int64  `json:"revives"`
+	Campaigns int64  `json:"campaigns"`
+}
+
+func (s *statsStore) rankings(ctx context.Context) ([]rankedPlayer, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT steam_id, name, points, common_kills,
+		special_kills, headshots, revives, campaigns FROM players
+		ORDER BY points DESC, steam_id ASC LIMIT 100`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	players := make([]rankedPlayer, 0, 100)
+	for rows.Next() {
+		p := rankedPlayer{Rank: len(players) + 1}
+		if err := rows.Scan(&p.SteamID, &p.Name, &p.Points, &p.Common, &p.Special, &p.Headshots, &p.Revives, &p.Campaigns); err != nil {
+			return nil, err
+		}
+		players = append(players, p)
+	}
+	return players, rows.Err()
+}

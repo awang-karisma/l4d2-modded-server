@@ -1,0 +1,142 @@
+# Left 4 Dead 2 Modded Docker Server
+
+Modded Left 4 Dead 2 dedicated server extending [`sourceservers/left4dead2`](https://hub.docker.com/r/sourceservers/left4dead2) with **Metamod:Source**, **SourceMod**, a Go management dashboard (`l4d2-panel`) running as PID 1, and a lightweight custom stats plugin (`l4d2_panel_stats.sp`).
+
+## Quick Start
+
+```bash
+cp .env.example .env
+# Edit .env (set PANEL_PASSWORD, RCON_PASSWORD, HOSTNAME, SM_ADMINS, L4D2_UID/L4D2_GID, etc.)
+docker compose up -d --build
+```
+
+Useful Docker Compose commands:
+
+```bash
+docker compose up -d --build   # Build image and start server + dashboard in background
+docker compose logs -f l4d2    # Follow l4d2-panel HTTP/supervisor logs
+docker compose restart         # Restart container and re-sync mods/configs
+docker compose down            # Stop and remove container (keeps l4d2_data and l4d2_logs volumes)
+```
+
+> **First-boot / build time:** The initial `docker compose up -d --build` pulls `sourceservers/left4dead2` (full L4D2 dedicated server image) and `golang:1.25-bookworm`, builds the Go dashboard, downloads Metamod:Source and SourceMod, and compiles `l4d2_panel_stats.sp`. Expect several minutes on first build depending on network speed; subsequent restarts reuse the built image with no new downloads.
+
+> **Architecture:** `docker-compose.yml` sets `platform: linux/amd64` because `srcds_linux` is an x86/x86_64 Linux binary (required on Docker Desktop for Apple Silicon / ARM64 hosts).
+
+## Web Dashboard & Authentication
+
+- The dashboard is published on **localhost only**: `127.0.0.1:${PANEL_PORT:-8080}:8080` (`http://127.0.0.1:8080`).
+- **HTTP Basic Auth:** Set `PANEL_PASSWORD` in `.env` to enable authentication. The username is `admin` and the password is your `PANEL_PASSWORD`. Leave `PANEL_PASSWORD` empty only for local-only unauthenticated use.
+- **Remote access (SSH tunnel):** Keep port `8080` bound to `127.0.0.1` and forward it over SSH:
+  ```bash
+  ssh -N -L 8080:127.0.0.1:8080 user@your-server
+  ```
+  Then open `http://127.0.0.1:8080` in your local browser.
+
+## Host Permissions (`L4D2_UID` / `L4D2_GID`) & `/data` Volume
+
+The container runs as non-root user `l4d2` (defaulting to `L4D2_UID=1000`, `L4D2_GID=1000`, safely reusing/renaming the Ubuntu base UID/GID 1000). Because the dashboard enables/disables mods by moving files inside `./mods/addons/` and `./mods/sourcemod/plugins/`, the container user must have write permission on those host directories.
+
+On Linux hosts where your user ID is not `1000:1000`, set them in `.env` before building:
+
+```dotenv
+L4D2_UID=1001   # output of `id -u`
+L4D2_GID=1001   # output of `id -g`
+```
+
+If you change `L4D2_UID` or `L4D2_GID` **after** the named Docker volumes (`l4d2_data`, `l4d2_logs`) have already been created with the old owner, either recreate the volumes (if existing stats/logs can be discarded):
+
+```bash
+docker compose down -v
+```
+
+or update ownership on the existing volumes before restarting:
+
+```bash
+docker compose down
+docker run --rm -u 0 \
+  -v l4d2server_l4d2_data:/data \
+  -v l4d2server_l4d2_logs:/logs \
+  ubuntu:24.04 chown -R "$(id -u):$(id -g)" /data /logs
+```
+
+## Directory Layout
+
+| Host / Volume Path | Mount Mode | Purpose |
+|---|---|---|
+| `config/server.cfg` | `:ro` | Main server config (executes generated `env_overrides.cfg` at the end) |
+| `config/admins_simple.ini` | `:ro` | SourceMod admins list |
+| `config/host.txt`, `config/motd.txt` | `:ro` | Server banner and MOTD |
+| `mods/addons/*.vpk` | writable | Custom campaigns & `.vpk` addons (symlinked into `left4dead2/addons/` on boot; disabled addons live in `mods/addons/disabled/`) |
+| `mods/sourcemod/plugins/*.smx` | writable | Custom SourceMod plugins (symlinked into `left4dead2/addons/sourcemod/plugins/` on boot; disabled plugins live in `mods/sourcemod/plugins/disabled/`) |
+| `mods/sourcemod/{configs,extensions,gamedata,translations}/` | writable | Supporting SourceMod files overlaid on boot |
+| `mods/cfg/` | `:ro` | Custom `.cfg` files overlaid into `left4dead2/cfg/` (e.g. `mods/cfg/sourcemod/*.cfg`) |
+| `plugins/l4d2_panel_stats.sp` | build-time | Custom stats plugin compiled into the image when `INSTALL_SOURCEMOD=true` |
+| `l4d2_data` (`/data`) | named volume | Persistent SQLite leaderboard database (`/data/rankings.db`) |
+| `l4d2_logs` (`/server/left4dead2/logs`) | named volume | Persistent SRCDS log directory |
+
+## Drop-in Mods & Toggle Behavior
+
+### `.vpk` Campaigns & Workshop Addons
+1. Drop `.vpk` files into `mods/addons/`.
+2. Enable or disable them from the Web Dashboard (which moves files between `mods/addons/` and `mods/addons/disabled/` and marks changes as pending until you click **Apply / Restart**), or restart manually (`docker compose restart`).
+3. On startup, `entrypoint.sh` clears stale managed symlinks and re-links only active `mods/addons/*.vpk` files.
+4. Removing a `.vpk` or moving it to `disabled/` removes its symlink on the next restart.
+5. Collisions with non-managed or framework files at the destination are skipped with a warning in logs rather than overwritten.
+
+### SourceMod Plugins, Extensions & Configs
+1. Drop compiled `.smx` plugins into `mods/sourcemod/plugins/`.
+2. Place supporting files in `mods/sourcemod/{configs,extensions,gamedata,translations}/` and plugin `.cfg` files in `mods/cfg/sourcemod/`.
+3. Toggling a user `.smx` in the Web Dashboard moves it between `mods/sourcemod/plugins/` and `mods/sourcemod/plugins/disabled/` and marks changes as pending (`pending_restart`) until you click **Apply / Restart**.
+4. On startup, `entrypoint.sh` clears previously managed symlinks in `left4dead2/addons/sourcemod/plugins/`, links only active top-level `mods/sourcemod/plugins/*.smx`, and overlays other SourceMod subdirectories (excluding `plugins/disabled/` and top-level `plugins/*.smx` so disabled or removed plugins are never copied back).
+5. Bundled SourceMod plugins (such as `basecommands.smx` and `l4d2_panel_stats.smx`) are preserved; if a host `.smx` has the same filename as a bundled plugin, `entrypoint.sh` logs a warning and skips linking it.
+
+## Admin Setup
+
+Add SteamIDs either in `config/admins_simple.ini`:
+
+```ini
+"STEAM_1:0:12345678" "99:z"
+```
+
+or via `SM_ADMINS` in `.env` (comma- or space-separated, granted `99:z` root access):
+
+```dotenv
+SM_ADMINS=STEAM_1:0:12345678,[U:1:24691356]
+```
+
+## Checking `sm plugins list`, Console & RCON
+
+- **Why `docker attach` does not send console commands:** `l4d2-panel` (Go) runs as `PID 1` and manages `/usr/local/bin/entrypoint.sh` -> `srcds_linux` over pipes. Container `stdin` is not wired as an interactive TTY to `srcds_linux`.
+- **Viewing console output:** `srcds_linux` stdout/stderr is captured into the dashboard's read-only **Game console** on the **Server** tab (`docker compose logs -f l4d2` shows `l4d2-panel` process logs, and in-game log files are stored separately in the `l4d2_logs` volume at `/server/left4dead2/logs`).
+- **Running `sm plugins list` / admin commands:** Set a strong `RCON_PASSWORD` in `.env`, then connect via in-game developer console or an authenticated RCON client over TCP `27015`:
+  ```text
+  rcon_password <your_password>
+  rcon meta list
+  rcon sm plugins list
+  ```
+- **Operational limitation:** Runtime stdin pipe command delivery (`quit`, `changelevel`) to `srcds_linux` has not been verified against a live L4D2 container in this environment; some Source Dedicated Server builds behave differently when `stdin` is a pipe rather than a PTY.
+
+## Player Rankings & Custom Stats Plugin
+
+The dashboard includes a self-contained SQLite leaderboard stored at `/data/rankings.db` (WAL mode, persisted in the `l4d2_data` Docker volume). It uses a custom thin plugin (`plugins/l4d2_panel_stats.sp`) and does **not** import legacy external MySQL stats schemas (such as `Jackzmc/l4d2-stats-plugin` or `l4d2_simpleplayerstats`).
+
+- **SourceMod compilation:** During `docker build`, when `INSTALL_SOURCEMOD=true`, `l4d2_panel_stats.sp` is compiled with SourceMod's bundled `spcomp64` (or `spcomp`) into `/server/left4dead2/addons/sourcemod/plugins/l4d2_panel_stats.smx`.
+- **Transport:** The plugin performs no SQL, extensions, or network I/O; it emits `[L4D2STATS/1] <event> <steam64> <hex-utf8-name> <0|1>` lines via `PrintToServer`. The Go supervisor filters those lines out of the dashboard log view and writes batches asynchronously from a bounded `2048`-event queue (`dropped_events` is reported if the queue ever overflows).
+- **Tracked events & point rules:**
+  - `seen` (authorized non-bot player): upserts player record and latest UTF-8 display name (`0` pts)
+  - `common` (`infected_death` by an authenticated human survivor): `+1` pt (`+1` headshot bonus)
+  - `special` (`player_death` for team 3 Special Infected / Tank, or `witch_killed`, by an authenticated human survivor): `+5` pts (`+1` headshot bonus on `player_death`)
+  - `revive` (`revive_success` with `ledge_hang == 0`, by an authenticated human survivor): `+5` pts
+  - `finale` (`finale_win` awarded to surviving authenticated human survivors): `+25` pts
+- **Limitations:**
+  - Only authenticated non-bot players with a valid SteamID64 are scored (bots and `ledge_hang` pull-ups are excluded).
+  - `witch_killed` does not emit a headshot field in L4D2 game events, so headshot bonuses apply only to `infected_death` and `player_death`.
+  - No per-weapon breakdown or RCON-based stat queries are implemented.
+
+## Pinning Versions
+
+In `.env`:
+- Pin the L4D2 base image tag (e.g. `L4D2_TAG=2243-20261125`).
+- Pin Metamod:Source / SourceMod branches via `MMS_BRANCH` / `SM_BRANCH`, or exact tarballs via `MMS_URL` / `SM_URL`.
+- Rebuild with `docker compose build --no-cache`.

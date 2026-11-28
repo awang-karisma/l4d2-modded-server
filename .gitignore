@@ -1,0 +1,4 @@
+.env
+*.log
+mods/addons/*.vpk
+mods/sourcemod/plugins/*.smx

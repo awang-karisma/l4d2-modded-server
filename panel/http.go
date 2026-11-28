@@ -1,0 +1,373 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"embed"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed web/*
+var web embed.FS
+
+type panel struct {
+	game             *supervisor
+	stats            *statsStore
+	gameDir, modsDir string
+	operation        chan struct{}
+	ctx              context.Context
+	pending          bool // Guarded by operation.
+}
+
+func (p *panel) acquire(ctx context.Context) bool {
+	select {
+	case p.operation <- struct{}{}:
+		if ctx.Err() == nil {
+			return true
+		}
+		p.release()
+	case <-ctx.Done():
+	}
+	return false
+}
+
+func (p *panel) release() { <-p.operation }
+
+func (p *panel) start() error {
+	if err := p.game.start(); err != nil {
+		return err
+	}
+	p.pending = false
+	return nil
+}
+
+func (p *panel) handler(password string) http.Handler {
+	assets, err := fs.Sub(web, "web")
+	if err != nil {
+		panic(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/status", readOnly(func(w http.ResponseWriter, _ *http.Request) {
+		status, _ := p.game.status()
+		writeJSON(w, http.StatusOK, status)
+	}))
+	mux.HandleFunc("/api/logs", readOnly(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, struct {
+			Lines []string `json:"lines"`
+		}{p.game.logs.snapshot()})
+	}))
+	mux.HandleFunc("/api/rankings", readOnly(p.rankings))
+	mux.HandleFunc("/api/server", p.mutation(p.serverAction))
+	mux.HandleFunc("/api/maps", p.readWrite(p.maps, p.mapAction))
+	mux.HandleFunc("/api/mods", p.readWrite(p.mods, p.modAction))
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, 404, "API endpoint not found") })
+	files := http.FileServerFS(assets)
+	mux.Handle("/", files)
+
+	passwordHash := sha256.Sum256([]byte(password))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
+		if password == "" && !loopbackHost(r.Host) {
+			writeError(w, http.StatusForbidden, "only localhost is allowed without a panel password")
+			return
+		}
+		if password != "" {
+			user, supplied, ok := r.BasicAuth()
+			hash := sha256.Sum256([]byte(supplied))
+			if !ok || subtle.ConstantTimeCompare(hash[:], passwordHash[:]) != 1 || user != "admin" {
+				w.Header().Set("WWW-Authenticate", `Basic realm="L4D2 panel", charset="UTF-8"`)
+				writeError(w, http.StatusUnauthorized, "sign in as admin")
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func loopbackHost(authority string) bool {
+	host := authority
+	if h, port, err := net.SplitHostPort(authority); err == nil {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return false
+		}
+		host = h
+	} else if authority == "[::1]" {
+		host = "::1"
+	}
+	return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+func sameOrigin(r *http.Request) bool {
+	for _, site := range r.Header.Values("Sec-Fetch-Site") {
+		if site != "same-origin" {
+			return false
+		}
+	}
+	origins := r.Header.Values("Origin")
+	if len(origins) == 0 {
+		return true // Non-browser clients must still send application/json.
+	}
+	if len(origins) != 1 {
+		return false
+	}
+	origin, err := url.Parse(origins[0])
+	if err != nil || origin.Host == "" || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
+		return false
+	}
+	scheme, defaultPort := "http", "80"
+	if r.TLS != nil {
+		scheme, defaultPort = "https", "443"
+	}
+	if origin.Scheme != scheme {
+		return false
+	}
+	request := url.URL{Host: r.Host}
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		return defaultPort
+	}
+	return strings.EqualFold(origin.Hostname(), request.Hostname()) && port(origin) == port(&request)
+}
+
+func readOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			methodError(w, "GET")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (p *panel) readWrite(read, write http.HandlerFunc) http.HandlerFunc {
+	mutation := p.mutation(write)
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			read(w, r)
+		case http.MethodPost:
+			mutation(w, r)
+		default:
+			methodError(w, "GET, POST")
+		}
+	}
+}
+
+func (p *panel) mutation(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			methodError(w, "POST")
+			return
+		}
+		if !sameOrigin(r) {
+			writeError(w, http.StatusForbidden, "cross-origin requests are not allowed")
+			return
+		}
+		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || media != "application/json" {
+			writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		next(w, r)
+	}
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, target any) bool {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(target) != nil || decoder.Decode(new(any)) != io.EOF {
+		writeError(w, http.StatusBadRequest, "invalid JSON request")
+		return false
+	}
+	return true
+}
+
+func methodError(w http.ResponseWriter, allow string) {
+	w.Header().Set("Allow", allow)
+	writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, struct {
+		Error string `json:"error"`
+	}{message})
+}
+
+func (p *panel) serverAction(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Action string `json:"action"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	if body.Action != "start" && body.Action != "stop" && body.Action != "restart" {
+		writeError(w, http.StatusBadRequest, "action must be start, stop, or restart")
+		return
+	}
+	if !p.acquire(r.Context()) {
+		return
+	}
+	defer p.release()
+	var err error
+	switch body.Action {
+	case "start":
+		err = p.start()
+	case "stop":
+		err = p.game.stop(false)
+	case "restart":
+		err = p.game.stop(true)
+		if err == nil && p.ctx.Err() == nil {
+			err = p.start()
+		} else if err == nil {
+			err = p.game.stop(false)
+		}
+	}
+	if errors.Is(err, errRunning) {
+		writeError(w, http.StatusConflict, err.Error())
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+	} else {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (p *panel) maps(w http.ResponseWriter, _ *http.Request) {
+	maps, err := listMaps(p.gameDir, p.modsDir)
+	if err != nil {
+		log.Printf("map scan: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not read the map catalog")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Maps []mapItem `json:"maps"`
+	}{maps})
+}
+
+func (p *panel) mapAction(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	if !validMapName(body.Name) {
+		writeError(w, http.StatusBadRequest, "invalid map name")
+		return
+	}
+	if !p.acquire(r.Context()) {
+		return
+	}
+	defer p.release()
+	maps, err := listMaps(p.gameDir, p.modsDir)
+	if err != nil {
+		log.Printf("map scan: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not read the map catalog")
+		return
+	}
+	for _, item := range maps {
+		if item.Name == body.Name {
+			err := p.game.changeMap(item.Name)
+			if errors.Is(err, errNotRunning) {
+				writeError(w, http.StatusConflict, err.Error())
+			} else if err != nil {
+				writeError(w, http.StatusServiceUnavailable, "could not send changelevel to the game process")
+			} else {
+				w.WriteHeader(http.StatusNoContent)
+			}
+			return
+		}
+	}
+	writeError(w, http.StatusNotFound, "map is not in the catalog")
+}
+
+func (p *panel) mods(w http.ResponseWriter, r *http.Request) {
+	if !p.acquire(r.Context()) {
+		return
+	}
+	defer p.release()
+	mods, err := listMods(p.gameDir, p.modsDir, modSpecs[:])
+	if err != nil {
+		log.Printf("mod scan: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not read installed mods")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Mods    []modItem `json:"mods"`
+		Pending bool      `json:"pending_restart"`
+	}{mods, p.pending})
+}
+
+func (p *panel) modAction(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Kind    string `json:"kind"`
+		Name    string `json:"name"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	if body.Enabled == nil {
+		writeError(w, http.StatusBadRequest, "enabled must be true or false")
+		return
+	}
+	if !p.acquire(r.Context()) {
+		return
+	}
+	defer p.release()
+	changed, err := toggleMod(p.modsDir, body.Kind, body.Name, *body.Enabled)
+	switch {
+	case errors.Is(err, errInvalidMod):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, errUnknownMod):
+		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, errModConflict):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		log.Printf("mod rename: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not move the managed mod")
+	default:
+		if changed {
+			p.pending = true
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (p *panel) rankings(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	players, err := p.stats.rankings(ctx)
+	if err != nil {
+		log.Printf("rankings query: %v", err)
+		writeError(w, http.StatusServiceUnavailable, "rankings database is unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Players []rankedPlayer `json:"players"`
+		Dropped uint64         `json:"dropped_events"`
+	}{players, p.stats.dropped.Load()})
+}

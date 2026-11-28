@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141813">
+  <title>Field Ledger / L4D2 Server</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#workspace">Skip to workspace</a>
+  <div class="frame">
+    <header class="masthead">
+      <a class="brand" href="#server">
+        <img src="/mark.svg" alt="" width="40" height="40">
+        <span><strong>Field Ledger</strong><small>Left 4 Dead 2 server</small></span>
+      </a>
+      <div class="signal" id="signal" data-tone="neutral"><span aria-hidden="true"></span><span id="signal-text">Connecting</span></div>
+    </header>
+
+    <div class="layout">
+      <nav class="index" aria-label="Server tools">
+        <a href="#server" data-view="server" aria-current="page"><span>01</span> Server</a>
+        <a href="#maps" data-view="maps"><span>02</span> Maps</a>
+        <a href="#mods" data-view="mods"><span>03</span> Mods</a>
+        <a href="#rankings" data-view="rankings"><span>04</span> Rankings</a>
+      </nav>
+
+      <main id="workspace" tabindex="-1">
+        <p class="connection notice" id="connection" hidden></p>
+        <section id="view-server" aria-labelledby="title-server">
+          <header class="view-heading">
+            <div><h1 id="title-server">Server</h1><p id="server-name">Waiting for server status.</p></div>
+          </header>
+          <div class="server-grid">
+            <section class="map-panel" aria-labelledby="current-map-heading">
+              <div class="map-sheet">
+                <div class="map-title" id="current-map">Checking status</div>
+                <h2 id="current-map-heading">Current map</h2>
+              </div>
+              <dl class="telemetry">
+                <div><dt>Process</dt><dd id="process">&mdash;</dd></div>
+                <div><dt>Players</dt><dd id="players">&mdash;</dd></div>
+                <div><dt>Uptime</dt><dd id="uptime">&mdash;</dd></div>
+                <div><dt>Game query</dt><dd id="query">&mdash;</dd></div>
+              </dl>
+              <p id="game-error" class="notice" hidden></p>
+              <div class="actions" aria-label="Server controls">
+                <button type="button" data-action="start" class="primary" disabled>Start</button>
+                <button type="button" data-action="restart" disabled>Restart</button>
+                <button type="button" data-action="stop" disabled>Stop</button>
+              </div>
+              <p class="feedback" id="server-feedback" role="status"></p>
+            </section>
+            <section class="console" aria-labelledby="console-heading">
+              <header class="pane-heading">
+                <h2 id="console-heading">Game console</h2>
+                <span id="log-count" class="annotation" hidden></span>
+              </header>
+              <div class="console-content" id="log-scroll" tabindex="0" aria-label="Recent game output">
+                <p class="empty" id="log-message">Loading console output&hellip;</p>
+                <pre id="log-lines" hidden></pre>
+              </div>
+              <footer class="console-footer">Read-only &middot; Latest 300 lines</footer>
+            </section>
+          </div>
+        </section>
+
+        <section id="view-maps" aria-labelledby="title-maps" hidden>
+          <header class="view-heading">
+            <div><h1 id="title-maps">Maps</h1><p>Change the running server to an installed map.</p></div>
+            <button type="button" data-refresh="maps">Refresh</button>
+          </header>
+          <div class="ledger-toolbar">
+            <label for="map-filter">Find a map</label>
+            <input type="search" id="map-filter" placeholder="Name or source" autocomplete="off">
+            <span class="annotation" id="map-count"></span>
+          </div>
+          <p class="feedback" id="maps-feedback" role="status"></p>
+          <p class="empty" id="maps-message" role="status">Loading the map catalog&hellip;</p>
+          <ul id="map-list" class="ledger" aria-label="Map catalog"></ul>
+        </section>
+
+        <section id="view-mods" aria-labelledby="title-mods" hidden>
+          <header class="view-heading">
+            <div><h1 id="title-mods">Mods</h1><p>Manage add-ons and SourceMod plugins dropped into the mods volume.</p></div>
+            <button type="button" data-refresh="mods">Refresh</button>
+          </header>
+          <div class="apply-strip" id="apply-mods" hidden>
+            <div><strong>Restart required</strong><p>Changes are saved on disk. Start or restart the game to load them.</p></div>
+            <button type="button" id="apply-restart" class="primary" disabled>Apply &amp; restart</button>
+          </div>
+          <p class="feedback" id="mods-feedback" role="status"></p>
+          <p class="empty" id="mods-message" role="status">Reading installed mods&hellip;</p>
+          <ul id="mod-list" class="ledger" aria-label="Installed mods"></ul>
+        </section>
+
+        <section id="view-rankings" aria-labelledby="title-rankings" hidden>
+          <header class="view-heading">
+            <div><h1 id="title-rankings">Rankings</h1><p>Lifetime points from SourceMod events. Up to 100 players.</p></div>
+            <button type="button" data-refresh="rankings">Refresh</button>
+          </header>
+          <p class="notice" id="dropped" hidden></p>
+          <p class="empty" id="rankings-message" role="status">Loading rankings&hellip;</p>
+          <p class="rank-hint" id="rankings-hint" hidden>Scroll the table to see all columns.</p>
+          <div class="rank-scroll" id="rankings-table" tabindex="0" role="region" aria-label="Player rankings table" hidden>
+            <table>
+              <caption class="visually-hidden">Player rankings by points, highest first</caption>
+              <thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Points</th><th scope="col">Common</th><th scope="col">Special</th><th scope="col">Headshots</th><th scope="col">Revives</th><th scope="col">Finales</th></tr></thead>
+              <tbody id="ranking-rows"></tbody>
+            </table>
+          </div>
+          <p class="score-key"><strong>Scoring</strong> Common 1 <span>&middot;</span> Special 5 <span>&middot;</span> Headshot +1 <span>&middot;</span> Revive 5 <span>&middot;</span> Finale 25</p>
+        </section>
+        <noscript><p class="notice">Enable JavaScript to read live data and control the game server.</p></noscript>
+      </main>
+    </div>
+    <footer class="footer"><span>Field Ledger</span><span>SRCDS / SourceMod</span></footer>
+  </div>
+</body>
+</html>
