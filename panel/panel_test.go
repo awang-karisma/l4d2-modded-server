@@ -583,3 +583,709 @@ func file(t *testing.T, path string, contents []byte, mode os.FileMode) {
 		t.Fatal(err)
 	}
 }
+
+func TestParameterInferenceEngine(t *testing.T) {
+	// 1. Specific custom commands coverage
+	tests := []struct {
+		name       string
+		desc       string
+		paramCheck func(t *testing.T, params []CommandParam)
+	}{
+		{
+			name: "sm_vomitplayer",
+			desc: "Vomit on target player",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "player" || !params[0].Required {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_sethpplayer",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "number" || params[1].Min == nil || *params[1].Min != 1.0 {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_speedplayer",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "number" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_godmode",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "enum" || !slices.Equal(params[1].Options, []string{"0", "1"}) {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_respawn",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "player_multi" || !params[0].Required {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_colorplayer",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "color" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_changehp",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "number" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_setexplosion",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "player" || params[0].Required {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_incapplayer",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "player" || !params[0].Required {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_sizeplayer",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "number" || params[1].Min == nil {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_dontrush",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "enum" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_airstrike",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "player" || params[0].Required {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_gnomerain",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "number" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_gnomewipe",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 0 {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_l4drain",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "player" || params[0].Required {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_colortarget",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "color" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_sizetarget",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "number" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_shakeplayer",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "number" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_charge",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "player" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_weaponrain",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "text" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_bleedplayer",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "player" || !params[0].Required {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_ignite",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "number" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_teleport",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "player" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_acidspill",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "player" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_adren",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "number" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_temphp",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "number" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_revive",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "player" || !params[0].Required {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_oldmovie",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "player" || !params[0].Required {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_shove",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "player" || !params[0].Required {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_respawnex",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "player_multi" || !params[0].Required {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_slay",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "player" || !params[0].Required {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_kick",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "player" || params[1].Type != "text" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_ban",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 3 || params[0].Type != "player" || params[1].Type != "number" || params[2].Type != "text" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+		{
+			name: "sm_cvar",
+			desc: "",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 || params[0].Type != "text" || params[1].Type != "text" {
+					t.Fatalf("unexpected params: %+v", params)
+				}
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			params := inferCommandParams(tc.name, tc.desc)
+			tc.paramCheck(t, params)
+		})
+	}
+
+	// 2. Generic token parser coverage
+	genericTests := []struct {
+		desc       string
+		paramCheck func(t *testing.T, params []CommandParam)
+	}{
+		{
+			desc: "sm_slap <#userid|name> [damage]",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 {
+					t.Fatalf("expected 2 params, got %d: %+v", len(params), params)
+				}
+				if params[0].Type != "player" || !params[0].Required || params[0].Name != "target" {
+					t.Errorf("param 0 mismatch: %+v", params[0])
+				}
+				if params[1].Type != "number" || params[1].Required || params[1].Name != "damage" {
+					t.Errorf("param 1 mismatch: %+v", params[1])
+				}
+			},
+		},
+		{
+			desc: "sm_beacon <target> [0/1]",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 {
+					t.Fatalf("expected 2 params, got %d: %+v", len(params), params)
+				}
+				if params[0].Type != "player" || !params[0].Required {
+					t.Errorf("param 0 mismatch: %+v", params[0])
+				}
+				if params[1].Type != "enum" || params[1].Required || !slices.Equal(params[1].Options, []string{"0", "1"}) {
+					t.Errorf("param 1 mismatch: %+v", params[1])
+				}
+			},
+		},
+		{
+			desc: "sm_cvar <cvar> [value]",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 {
+					t.Fatalf("expected 2 params, got %d: %+v", len(params), params)
+				}
+				if params[0].Type != "text" || !params[0].Required || params[0].Name != "cvar" {
+					t.Errorf("param 0 mismatch: %+v", params[0])
+				}
+				if params[1].Type != "text" || params[1].Required || params[1].Name != "value" {
+					t.Errorf("param 1 mismatch: %+v", params[1])
+				}
+			},
+		},
+		{
+			desc: "<target> <R G B A>",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 2 {
+					t.Fatalf("expected 2 params, got %d: %+v", len(params), params)
+				}
+				if params[0].Type != "player" || !params[0].Required {
+					t.Errorf("param 0 mismatch: %+v", params[0])
+				}
+				if params[1].Type != "color" || !params[1].Required || params[1].Name != "color" {
+					t.Errorf("param 1 mismatch: %+v", params[1])
+				}
+			},
+		},
+		{
+			desc: "sm_respawn <player1> [player2] ... [playerN]",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 {
+					t.Fatalf("expected 1 param, got %d: %+v", len(params), params)
+				}
+				if params[0].Type != "player_multi" || !params[0].Required {
+					t.Errorf("param 0 mismatch: %+v", params[0])
+				}
+			},
+		},
+		{
+			desc: "[amount]",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "number" || params[0].Required {
+					t.Fatalf("expected 1 optional number param, got: %+v", params)
+				}
+			},
+		},
+		{
+			desc: "[value]",
+			paramCheck: func(t *testing.T, params []CommandParam) {
+				if len(params) != 1 || params[0].Type != "number" || params[0].Required {
+					t.Fatalf("expected 1 optional number param, got: %+v", params)
+				}
+			},
+		},
+	}
+
+	for _, gt := range genericTests {
+		t.Run(gt.desc, func(t *testing.T) {
+			params := parseDescriptionTokens(gt.desc)
+			gt.paramCheck(t, params)
+		})
+	}
+}
+
+func TestCommandsBridgeStreamingAndTimeout(t *testing.T) {
+	// 1. Line streaming for commands
+	b := newCommandsBridge()
+	nonce := "0123456789abcdef0123456789abcdef"
+	doneCmd := make(chan struct{})
+	reqCmd := &pendingCmdRequest{doneChan: doneCmd, items: []CommandInfo{}}
+	b.pendingCmd[nonce] = reqCmd
+
+	b.receive("[L4D2CMD/1] " + nonce + " start")
+	b.receive("[L4D2CMD/1] " + nonce + " item sm_slap 2 b 736c6170 66756e2e736d78") // desc: "slap", plugin: "fun.smx"
+	b.receive("[L4D2CMD/1] " + nonce + " done 1")
+
+	select {
+	case <-doneCmd:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for command done channel")
+	}
+
+	if len(reqCmd.items) != 1 {
+		t.Fatalf("expected 1 command item, got %d", len(reqCmd.items))
+	}
+	cmd := reqCmd.items[0]
+	if cmd.Name != "sm_slap" || cmd.Description != "slap" || cmd.Plugin != "fun.smx" || cmd.AdminFlags != 2 || cmd.FlagLetters != "b" {
+		t.Fatalf("unexpected command item: %+v", cmd)
+	}
+
+	// 2. Line streaming for players
+	donePly := make(chan struct{})
+	reqPly := &pendingPlyRequest{doneChan: donePly, items: []PlayerInfo{}}
+	b.pendingPly[nonce] = reqPly
+
+	b.receive("[L4D2PLY/1] " + nonce + " start")
+	b.receive("[L4D2PLY/1] " + nonce + " item 2 2 1 100 0 4e69636b")   // Nick
+	b.receive("[L4D2PLY/1] " + nonce + " item 3 3 0 0 1 5a6f6d626965") // Zombie
+	b.receive("[L4D2PLY/1] " + nonce + " done 2")
+
+	select {
+	case <-donePly:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for player done channel")
+	}
+
+	if len(reqPly.items) != 2 {
+		t.Fatalf("expected 2 players, got %d", len(reqPly.items))
+	}
+	p1 := reqPly.items[0]
+	if p1.UserID != 2 || p1.Name != "Nick" || p1.Team != 2 || p1.TeamName != "Survivor" || !p1.Alive || p1.Health != 100 || p1.Bot {
+		t.Fatalf("unexpected player 1: %+v", p1)
+	}
+	p2 := reqPly.items[1]
+	if p2.UserID != 3 || p2.Name != "Zombie" || p2.Team != 3 || p2.TeamName != "Infected" || p2.Alive || p2.Health != 0 || !p2.Bot {
+		t.Fatalf("unexpected player 2: %+v", p2)
+	}
+
+	// 3. Line interception in console.flush()
+	logs := &logRing{}
+	child := &gameProcess{commands: b}
+	c := &console{logs: logs, child: child, line: make([]byte, 0, lineLimit)}
+
+	lines := []string{
+		"[L4D2CMD/1] " + nonce + " start\n",
+		"[L4D2PLY/1] " + nonce + " start\n",
+		"sm_panel_commands " + nonce + "\n",
+		"sm_panel_players " + nonce + "\n",
+		"visible game log line\n",
+	}
+	for _, l := range lines {
+		_, _ = c.Write([]byte(l))
+	}
+	c.flush()
+
+	snapshot := logs.snapshot()
+	if len(snapshot) != 1 || snapshot[0] != "visible game log line" {
+		t.Fatalf("unexpected intercepted logs: %q", snapshot)
+	}
+
+	// 4. Timeout handling on fetchCommands and fetchPlayers
+	rPipe, wPipe, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rPipe.Close()
+	defer wPipe.Close()
+
+	dummyProcess := &gameProcess{
+		console:   wPipe,
+		consoleFD: int(wPipe.Fd()),
+		done:      make(chan struct{}),
+		commands:  b,
+	}
+	b.timeout = 30 * time.Millisecond
+
+	_, err = b.fetchCommands(dummyProcess)
+	if err == nil || !strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("expected timeout error for fetchCommands, got %v", err)
+	}
+
+	_, err = b.fetchPlayers(dummyProcess)
+	if err == nil || !strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("expected timeout error for fetchPlayers, got %v", err)
+	}
+}
+
+func TestCommandsHTTPEndpoints(t *testing.T) {
+	// 1. Stopped state endpoints
+	pStopped := &panel{game: &supervisor{state: "stopped"}, ctx: t.Context()}
+	hStopped := pStopped.handler("")
+
+	req := func(handler http.Handler, method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Host = "localhost"
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+
+	// GET /api/commands when stopped
+	w := req(hStopped, http.MethodGet, "/api/commands", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	var cmdResp struct {
+		Available bool          `json:"available"`
+		Commands  []CommandInfo `json:"commands"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &cmdResp); err != nil {
+		t.Fatal(err)
+	}
+	if cmdResp.Available || len(cmdResp.Commands) != 0 {
+		t.Fatalf("expected available false and 0 commands, got %+v", cmdResp)
+	}
+
+	// GET /api/players when stopped
+	w = req(hStopped, http.MethodGet, "/api/players", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	var plyResp struct {
+		Players []PlayerInfo `json:"players"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &plyResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(plyResp.Players) != 0 {
+		t.Fatalf("expected 0 players, got %+v", plyResp)
+	}
+
+	// POST /api/commands/execute when stopped
+	w = req(hStopped, http.MethodPost, "/api/commands/execute", `{"command":"sm_sethpplayer","args":"#2 100"}`)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict when stopped, got %d", w.Code)
+	}
+
+	// Validation checks on execute
+	w = req(hStopped, http.MethodPost, "/api/commands/execute", `{}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request for empty payload, got %d", w.Code)
+	}
+	w = req(hStopped, http.MethodPost, "/api/commands/execute", fmt.Sprintf(`{"command":"%s"}`, strings.Repeat("x", 513)))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request for too long command, got %d", w.Code)
+	}
+	w = req(hStopped, http.MethodPost, "/api/commands/execute", `{"command":"sm_slap\n"}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request for newline, got %d", w.Code)
+	}
+
+	// 2. Running state with mock game process
+	dir := t.TempDir()
+	command := filepath.Join(dir, "game")
+	script := `#!/bin/sh
+for fd in 0 1 2; do
+  [ -t "$fd" ] || exit 2
+done
+printf 'online\n'
+while IFS= read -r line; do
+  case "$line" in
+  quit) exit 0 ;;
+  sm_panel_commands\ *)
+    nonce="${line#sm_panel_commands }"
+    printf '[L4D2CMD/1] %s start\n' "$nonce"
+    printf '[L4D2CMD/1] %s item sm_sethpplayer 2 b 736574206870 66756e2e736d78\n' "$nonce"
+    printf '[L4D2CMD/1] %s done 1\n' "$nonce"
+    ;;
+  sm_panel_players\ *)
+    nonce="${line#sm_panel_players }"
+    printf '[L4D2PLY/1] %s start\n' "$nonce"
+    printf '[L4D2PLY/1] %s item 2 2 1 100 0 4e69636b\n' "$nonce"
+    printf '[L4D2PLY/1] %s done 1\n' "$nonce"
+    ;;
+  *)
+    printf 'fixture received: %s\n' "$line"
+    ;;
+  esac
+done
+`
+	file(t, command, []byte(script), 0700)
+	launch := launchConfig{serverDir: dir, gameDir: filepath.Join(dir, "left4dead2"), modsDir: filepath.Join(dir, "mods"), configDir: filepath.Join(dir, "config"), binary: command}
+	game := newSupervisor(launch, nil)
+	if err := game.start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = game.stop(false) })
+
+	panelRunning := &panel{game: game, ctx: t.Context()}
+	hRunning := panelRunning.handler("")
+
+	// GET /api/commands when running
+	w = req(hRunning, http.MethodGet, "/api/commands", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &cmdResp); err != nil {
+		t.Fatal(err)
+	}
+	if !cmdResp.Available || len(cmdResp.Commands) != 1 {
+		t.Fatalf("expected available true and 1 command, got %+v", cmdResp)
+	}
+	if cmdResp.Commands[0].Name != "sm_sethpplayer" || len(cmdResp.Commands[0].Params) != 2 {
+		t.Fatalf("unexpected inferred command: %+v", cmdResp.Commands[0])
+	}
+
+	// Verify caching on supervisor
+	game.cmdMu.Lock()
+	cached := game.commandsCached
+	game.cmdMu.Unlock()
+	if !cached {
+		t.Fatal("expected commands to be cached on supervisor")
+	}
+
+	// POST /api/commands/refresh
+	w = req(hRunning, http.MethodPost, "/api/commands/refresh", `{}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &cmdResp); err != nil {
+		t.Fatal(err)
+	}
+	if !cmdResp.Available || len(cmdResp.Commands) != 1 {
+		t.Fatalf("expected available true and 1 command after refresh, got %+v", cmdResp)
+	}
+
+	// GET /api/players when running
+	w = req(hRunning, http.MethodGet, "/api/players", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &plyResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(plyResp.Players) != 1 || plyResp.Players[0].Name != "Nick" || plyResp.Players[0].UserID != 2 {
+		t.Fatalf("unexpected players: %+v", plyResp)
+	}
+
+	// POST /api/commands/execute with command + args
+	w = req(hRunning, http.MethodPost, "/api/commands/execute", `{"command":"sm_sethpplayer","args":"#2 100"}`)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 No Content, got %d: %s", w.Code, w.Body.String())
+	}
+	if !slices.Contains(game.logs.snapshot(), "> sm_sethpplayer #2 100") {
+		t.Fatalf("expected log to contain command, got: %q", game.logs.snapshot())
+	}
+
+	// POST /api/commands/execute with full_command
+	w = req(hRunning, http.MethodPost, "/api/commands/execute", `{"full_command":"sm_slap #2 10"}`)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 No Content, got %d: %s", w.Code, w.Body.String())
+	}
+	if !slices.Contains(game.logs.snapshot(), "> sm_slap #2 10") {
+		t.Fatalf("expected log to contain full_command, got: %q", game.logs.snapshot())
+	}
+
+	// Test cache invalidation on map change
+	if err := game.changeMap("c1m2_streets"); err != nil {
+		t.Fatal(err)
+	}
+	game.cmdMu.Lock()
+	cached = game.commandsCached
+	game.cmdMu.Unlock()
+	if cached {
+		t.Fatal("expected commands cache to be invalidated on map change")
+	}
+}

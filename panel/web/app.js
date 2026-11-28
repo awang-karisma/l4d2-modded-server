@@ -2,7 +2,7 @@
 
 const byId = id => document.getElementById(id);
 const nav = [...document.querySelectorAll('[data-view]')];
-const sections = ['server', 'console', 'maps', 'mods', 'rankings', 'config'];
+const sections = ['server', 'console', 'commands', 'maps', 'mods', 'rankings', 'config'];
 const inflight = new Map();
 const data = {};
 const errors = {};
@@ -112,6 +112,8 @@ function showView() {
   if (view === 'server' || view === 'console') {
     if (!data.logs) load('logs');
     else renderLogs();
+  } else if (view === 'commands') {
+    loadCommands();
   } else {
     load(view);
   }
@@ -556,7 +558,7 @@ async function configAction(action) {
   }
 }
 
-const render = { status: renderStatus, logs: renderLogs, maps: renderMaps, mods: renderMods, rankings: renderRankings, workshop: renderWorkshop, config: renderConfig };
+const render = { status: renderStatus, logs: renderLogs, commands: renderCommands, maps: renderMaps, mods: renderMods, rankings: renderRankings, workshop: renderWorkshop, config: renderConfig };
 
 async function perform(endpoint, body, feedback, waiting, success, refreshEndpoints = []) {
   if (busy) return;
@@ -593,7 +595,8 @@ document.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
   const { action, refresh: endpoint, name, kind, enabled } = button.dataset;
-  if (endpoint) load(endpoint);
+  if (endpoint === 'commands') refreshCommands();
+  else if (endpoint) load(endpoint);
   else if (action) serverAction(action, 'server');
   else if (button.id === 'apply-restart') serverAction('restart', 'mods');
   else if (button.id === 'workshop-restart') serverAction(running() ? 'restart' : 'start', 'workshop');
@@ -720,6 +723,388 @@ byId('console-autoscroll').addEventListener('change', event => {
 byId('console-clear').addEventListener('click', () => {
   data.logs = { lines: [] };
   renderLogs();
+});
+
+
+// --- Commands view ---
+const COMMAND_CATEGORIES = ['All', 'Player Actions', 'Fun & Combat', 'Server Admin', 'Plugins'];
+const PLAYER_TARGETS = [
+  { value: '@me', label: '@me (Self)' },
+  { value: '@all', label: '@all (All players)' },
+  { value: '@survivors', label: '@survivors (All survivors)' },
+  { value: '@infected', label: '@infected (All infected)' },
+  { value: '@bots', label: '@bots (All bots)' },
+  { value: '@alive', label: '@alive (Alive players)' },
+  { value: '@dead', label: '@dead (Dead players)' }
+];
+const COLOR_PRESETS = [
+  { label: 'Red', value: '255 0 0 255', css: 'rgb(255, 0, 0)' },
+  { label: 'Blue', value: '0 0 255 255', css: 'rgb(0, 0, 255)' },
+  { label: 'Green', value: '0 255 0 255', css: 'rgb(0, 255, 0)' },
+  { label: 'Yellow', value: '255 255 0 255', css: 'rgb(255, 255, 0)' },
+  { label: 'White', value: '255 255 255 255', css: 'rgb(255, 255, 255)' },
+  { label: 'Black', value: '0 0 0 255', css: 'rgb(0, 0, 0)' }
+];
+
+let selectedCommand = null;
+let commandCategory = 'All';
+let commandSearch = '';
+let commandExecuting = false;
+
+function categorizeCommand(cmd) {
+  if (cmd.category && COMMAND_CATEGORIES.includes(cmd.category)) return cmd.category;
+  const hay = `${cmd.name || ''} ${cmd.description || ''}`.toLowerCase();
+  if (/\b(hp|health|slay|slap|kick|ban|mute|gag|silence|teleport|tp|bring|goto|revive|respawn|give|weapon|ammo|freeze|burn|drug|blind|beacon|team|swap|spec)\b/.test(hay)) {
+    return 'Player Actions';
+  }
+  if (/\b(fun|god|noclip|gravity|speed|color|glow|size|scale|spawn|witch|tank|hunter|smoker|boomer|charger|spitter|jockey|zombie|horde|panic|fire|explode|rocket|timebomb|firebomb)\b/.test(hay)) {
+    return 'Fun & Combat';
+  }
+  if (/\b(admin|map|changelevel|cvar|rcon|exec|unban|who|plugins|reload|restart|quit|say|csay|hsay|msay|tsay|vote|cancelvote)\b/.test(hay)) {
+    return 'Server Admin';
+  }
+  return 'Plugins';
+}
+
+async function loadCommands() {
+  await Promise.all([
+    load('commands'),
+    api('players').then(res => { data.players = res; }).catch(() => { data.players = { players: [] }; })
+  ]);
+  if (selectedCommand) {
+    const updated = (data.commands?.commands || []).find(c => c.name === selectedCommand.name);
+    if (updated) selectCommand(updated);
+  }
+}
+
+async function refreshCommands() {
+  try {
+    await api('commands/refresh', {});
+  } catch {
+    // Proceed to reload catalog even if refresh endpoint is unavailable
+  }
+  await loadCommands();
+}
+
+function renderCommands() {
+  const catContainer = byId('commands-categories');
+  const listContainer = byId('commands-list');
+  if (!catContainer || !listContainer) return;
+
+  catContainer.replaceChildren(...COMMAND_CATEGORIES.map(cat => {
+    const btn = node('button', cat, 'commands-cat-pill');
+    btn.type = 'button';
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(cat === commandCategory));
+    btn.addEventListener('click', () => {
+      commandCategory = cat;
+      renderCommands();
+    });
+    return btn;
+  }));
+
+  if (errors.commands && !data.commands) {
+    const err = node('p', errors.commands, 'empty');
+    err.dataset.tone = 'error';
+    listContainer.replaceChildren(err);
+    return;
+  }
+
+  const payload = data.commands;
+  if (!payload) {
+    listContainer.replaceChildren(node('p', 'Loading commands\u2026', 'empty'));
+    return;
+  }
+
+  const allCommands = payload.commands || [];
+  const q = commandSearch.trim().toLowerCase();
+  const filtered = allCommands.filter(cmd => {
+    if (commandCategory !== 'All' && categorizeCommand(cmd) !== commandCategory) return false;
+    if (!q) return true;
+    return `${cmd.name || ''} ${cmd.description || ''} ${cmd.plugin || ''} ${cmd.flag_letters || ''}`.toLowerCase().includes(q);
+  });
+
+  if (!filtered.length) {
+    const msg = allCommands.length
+      ? 'No commands match your filter.'
+      : (payload.available === false ? 'Command catalog unavailable while the game server is offline.' : 'No commands found.');
+    listContainer.replaceChildren(node('p', msg, 'empty'));
+    return;
+  }
+
+  const items = filtered.map(cmd => {
+    const btn = node('button', undefined, 'command-item');
+    btn.type = 'button';
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(selectedCommand?.name === cmd.name));
+
+    const top = node('div', undefined, 'command-item-top');
+    top.append(node('span', cmd.name, 'command-item-name'));
+    if (cmd.flag_letters) {
+      top.append(node('span', `flag: ${cmd.flag_letters}`, 'badge-flag'));
+    }
+    btn.append(top);
+
+    if (cmd.description) {
+      btn.append(node('span', cmd.description, 'command-item-desc'));
+    }
+    if (cmd.plugin) {
+      const meta = node('div', undefined, 'command-item-meta');
+      meta.append(node('span', cmd.plugin, 'badge-plugin'));
+      btn.append(meta);
+    }
+    btn.addEventListener('click', () => selectCommand(cmd));
+    return btn;
+  });
+
+  listContainer.replaceChildren(...items);
+}
+
+function buildPlayerSelect(param) {
+  const select = document.createElement('select');
+  select.name = param.name;
+  select.id = `cmd-param-${param.name}`;
+  if (param.required) select.required = true;
+
+  if (!param.required) {
+    const emptyOpt = document.createElement('option');
+    emptyOpt.value = '';
+    emptyOpt.textContent = '-- Optional --';
+    select.append(emptyOpt);
+  }
+
+  const targetsGroup = document.createElement('optgroup');
+  targetsGroup.label = 'Common Targets';
+  for (const t of PLAYER_TARGETS) {
+    const opt = document.createElement('option');
+    opt.value = t.value;
+    opt.textContent = t.label;
+    targetsGroup.append(opt);
+  }
+  select.append(targetsGroup);
+
+  const players = data.players?.players || [];
+  if (players.length) {
+    const playersGroup = document.createElement('optgroup');
+    playersGroup.label = 'Connected Players';
+    for (const p of players) {
+      const opt = document.createElement('option');
+      opt.value = `#${p.userid}`;
+      const team = p.team_name || (p.team === 2 ? 'Survivor' : p.team === 3 ? 'Infected' : 'Spectator');
+      const hp = p.health !== undefined ? `${p.health}HP` : '';
+      const botTag = p.bot ? ' [BOT]' : '';
+      opt.textContent = `#${p.userid} ${p.name} (${team}${hp ? ` - ${hp}` : ''})${botTag}`;
+      playersGroup.append(opt);
+    }
+    select.append(playersGroup);
+  }
+
+  if (param.default !== undefined && param.default !== null) {
+    select.value = String(param.default);
+  }
+  return select;
+}
+
+function selectCommand(cmd) {
+  selectedCommand = cmd;
+  byId('command-empty-prompt').hidden = true;
+  byId('command-detail').hidden = false;
+  text('command-name', cmd.name);
+  text('command-description', cmd.description || 'No description provided.');
+
+  const pluginEl = byId('command-plugin');
+  pluginEl.hidden = !cmd.plugin;
+  if (cmd.plugin) pluginEl.textContent = cmd.plugin;
+
+  const flagEl = byId('command-flag');
+  flagEl.hidden = !cmd.flag_letters;
+  if (cmd.flag_letters) flagEl.textContent = `Flag: ${cmd.flag_letters}`;
+
+  message('command-feedback', '');
+
+  const fields = byId('command-param-fields');
+  const params = Array.isArray(cmd.params) ? cmd.params : [];
+
+  if (!params.length) {
+    const wrap = node('div', undefined, 'command-param');
+    const label = node('label', 'Arguments');
+    label.setAttribute('for', 'cmd-param-raw_args');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'cmd-param-raw_args';
+    input.name = 'raw_args';
+    input.placeholder = 'Arguments (optional)...';
+    input.autocomplete = 'off';
+    wrap.append(label, input);
+    fields.replaceChildren(wrap);
+  } else {
+    const nodes = params.map(param => {
+      const wrap = node('div', undefined, 'command-param');
+      const label = node('label', param.label || param.name);
+      label.setAttribute('for', `cmd-param-${param.name}`);
+      if (param.required) {
+        label.append(node('span', '*', 'param-req'));
+      }
+      wrap.append(label);
+
+      if (param.type === 'player' || param.type === 'player_multi') {
+        wrap.append(buildPlayerSelect(param));
+      } else if (param.type === 'number') {
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.id = `cmd-param-${param.name}`;
+        input.name = param.name;
+        if (param.min !== undefined) input.min = String(param.min);
+        if (param.max !== undefined) input.max = String(param.max);
+        if (param.step !== undefined) input.step = String(param.step);
+        if (param.default !== undefined && param.default !== null) input.value = String(param.default);
+        if (param.required) input.required = true;
+        wrap.append(input);
+        if (param.min !== undefined || param.max !== undefined) {
+          const bounds = [param.min !== undefined ? `min ${param.min}` : '', param.max !== undefined ? `max ${param.max}` : ''].filter(Boolean).join(', ');
+          wrap.append(node('span', bounds, 'command-param-hint'));
+        }
+      } else if (param.type === 'enum' && Array.isArray(param.options)) {
+        const select = document.createElement('select');
+        select.id = `cmd-param-${param.name}`;
+        select.name = param.name;
+        if (param.required) select.required = true;
+        for (const optVal of param.options) {
+          const opt = document.createElement('option');
+          if (typeof optVal === 'object' && optVal !== null) {
+            opt.value = String(optVal.value);
+            opt.textContent = optVal.label || String(optVal.value);
+          } else {
+            opt.value = String(optVal);
+            opt.textContent = String(optVal);
+          }
+          select.append(opt);
+        }
+        if (param.default !== undefined && param.default !== null) select.value = String(param.default);
+        wrap.append(select);
+      } else if (param.type === 'color' || param.type === 'rgba') {
+        const row = node('div', undefined, 'param-color-row');
+        const chip = node('span', undefined, 'param-color-chip');
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.id = `cmd-param-${param.name}`;
+        input.name = param.name;
+        input.placeholder = 'R G B A (e.g. 255 0 0 255)';
+        input.value = param.default !== undefined && param.default !== null ? String(param.default) : '255 255 255 255';
+        if (param.required) input.required = true;
+
+        const syncChip = () => {
+          const parts = input.value.trim().split(/\s+/).map(Number);
+          if (parts.length >= 3 && parts.slice(0, 3).every(n => !Number.isNaN(n))) {
+            chip.style.background = `rgb(${parts[0]}, ${parts[1]}, ${parts[2]})`;
+          }
+        };
+        syncChip();
+        input.addEventListener('input', syncChip);
+        row.append(chip, input);
+        wrap.append(row);
+
+        const presets = node('div', undefined, 'param-color-presets');
+        for (const preset of COLOR_PRESETS) {
+          const pBtn = node('button', preset.label, 'param-color-preset');
+          pBtn.type = 'button';
+          pBtn.addEventListener('click', () => {
+            input.value = preset.value;
+            syncChip();
+            updateCommandPreview();
+          });
+          presets.append(pBtn);
+        }
+        wrap.append(presets);
+      } else {
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.id = `cmd-param-${param.name}`;
+        input.name = param.name;
+        input.placeholder = param.placeholder || `Enter ${param.label || param.name}...`;
+        if (param.default !== undefined && param.default !== null) input.value = String(param.default);
+        if (param.required) input.required = true;
+        wrap.append(input);
+      }
+      return wrap;
+    });
+    fields.replaceChildren(...nodes);
+  }
+
+  renderCommands();
+  updateCommandPreview();
+}
+
+function buildCommandArgs() {
+  if (!selectedCommand) return '';
+  const form = byId('command-form');
+  const formData = new FormData(form);
+  const params = Array.isArray(selectedCommand.params) ? selectedCommand.params : [];
+  if (!params.length) {
+    return String(formData.get('raw_args') || '').trim();
+  }
+  const parts = [];
+  for (const param of params) {
+    const raw = String(formData.get(param.name) || '').trim();
+    if (!raw) continue;
+    if (/\s/.test(raw) && !/^".*"$/.test(raw)) {
+      parts.push(`"${raw}"`);
+    } else {
+      parts.push(raw);
+    }
+  }
+  return parts.join(' ');
+}
+
+function updateCommandPreview() {
+  if (!selectedCommand) return;
+  const args = buildCommandArgs();
+  text('command-preview', args ? `${selectedCommand.name} ${args}` : selectedCommand.name);
+}
+
+async function executeSelectedCommand(event) {
+  event.preventDefault();
+  if (!selectedCommand || commandExecuting) return;
+  const args = buildCommandArgs();
+  const fullCommand = args ? `${selectedCommand.name} ${args}` : selectedCommand.name;
+  commandExecuting = true;
+  byId('command-execute').disabled = true;
+  message('command-feedback', `Executing ${fullCommand}\u2026`, 'wait');
+  try {
+    try {
+      await api('commands/execute', { command: selectedCommand.name, args });
+    } catch (err) {
+      if (err.status === 404 || err.status === 501) {
+        await api('console', { command: fullCommand });
+      } else {
+        throw err;
+      }
+    }
+    message('command-feedback', `Executed: ${fullCommand}`);
+  } catch (error) {
+    message('command-feedback', errorText(error), 'error');
+  } finally {
+    commandExecuting = false;
+    byId('command-execute').disabled = false;
+  }
+}
+
+byId('commands-search')?.addEventListener('input', event => {
+  commandSearch = event.target.value;
+  renderCommands();
+});
+byId('command-form')?.addEventListener('input', updateCommandPreview);
+byId('command-form')?.addEventListener('change', updateCommandPreview);
+byId('command-form')?.addEventListener('submit', executeSelectedCommand);
+byId('command-copy')?.addEventListener('click', async () => {
+  const cmdText = byId('command-preview').textContent;
+  if (!cmdText) return;
+  try {
+    await navigator.clipboard.writeText(cmdText);
+    message('command-feedback', 'Copied command to clipboard.');
+  } catch {
+    message('command-feedback', 'Could not copy to clipboard.', 'error');
+  }
 });
 
 showView();

@@ -84,6 +84,10 @@ func (p *panel) handler(password string) http.Handler {
 	mux.HandleFunc("/api/config", p.readWrite(p.configStatus, p.configSave))
 	mux.HandleFunc("/api/config/push", p.mutation(p.configAction(false)))
 	mux.HandleFunc("/api/config/pull", p.mutation(p.configAction(true)))
+	mux.HandleFunc("/api/commands", readOnly(p.commandsList))
+	mux.HandleFunc("/api/commands/refresh", p.mutation(p.commandsRefresh))
+	mux.HandleFunc("/api/commands/execute", p.mutation(p.commandsExecute))
+	mux.HandleFunc("/api/players", readOnly(p.playersList))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, 404, "API endpoint not found") })
 	files := http.FileServerFS(assets)
 	mux.Handle("/", files)
@@ -488,6 +492,103 @@ func (p *panel) consoleAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := p.game.consoleCommand(body.Command); errors.Is(err, errNotRunning) {
+		writeError(w, http.StatusConflict, err.Error())
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+	} else {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (p *panel) commandsList(w http.ResponseWriter, r *http.Request) {
+	available, cmds, err := p.game.getCommands(false)
+	if err != nil {
+		available = false
+		cmds = []CommandInfo{}
+	}
+	if cmds == nil {
+		cmds = []CommandInfo{}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Available bool          `json:"available"`
+		Commands  []CommandInfo `json:"commands"`
+	}{
+		Available: available,
+		Commands:  cmds,
+	})
+}
+
+func (p *panel) commandsRefresh(w http.ResponseWriter, r *http.Request) {
+	var body struct{}
+	if r.ContentLength != 0 {
+		if !decodeBody(w, r, &body) {
+			return
+		}
+	}
+	available, cmds, err := p.game.getCommands(true)
+	if err != nil {
+		available = false
+		cmds = []CommandInfo{}
+	}
+	if cmds == nil {
+		cmds = []CommandInfo{}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Available bool          `json:"available"`
+		Commands  []CommandInfo `json:"commands"`
+	}{
+		Available: available,
+		Commands:  cmds,
+	})
+}
+
+func (p *panel) playersList(w http.ResponseWriter, r *http.Request) {
+	players, err := p.game.getPlayers()
+	if err != nil || players == nil {
+		players = []PlayerInfo{}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Players []PlayerInfo `json:"players"`
+	}{
+		Players: players,
+	})
+}
+
+func (p *panel) commandsExecute(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Command     string `json:"command"`
+		Args        string `json:"args"`
+		FullCommand string `json:"full_command"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	if strings.ContainsAny(body.Command, "\r\n\x00") || strings.ContainsAny(body.Args, "\r\n\x00") || strings.ContainsAny(body.FullCommand, "\r\n\x00") {
+		writeError(w, http.StatusBadRequest, "invalid command characters")
+		return
+	}
+	var toExec string
+	if body.FullCommand != "" {
+		toExec = strings.TrimSpace(body.FullCommand)
+	} else if body.Command != "" {
+		cmd := strings.TrimSpace(body.Command)
+		args := strings.TrimSpace(body.Args)
+		if args != "" {
+			toExec = cmd + " " + args
+		} else {
+			toExec = cmd
+		}
+	} else {
+		writeError(w, http.StatusBadRequest, "command or full_command required")
+		return
+	}
+
+	if len(toExec) == 0 || len(toExec) > 512 {
+		writeError(w, http.StatusBadRequest, "invalid command length")
+		return
+	}
+
+	if err := p.game.consoleCommand(toExec); errors.Is(err, errNotRunning) {
 		writeError(w, http.StatusConflict, err.Error())
 	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

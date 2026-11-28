@@ -89,6 +89,10 @@ func (c *console) flush() {
 				c.logs.add("[panel] Config bridge " + diagnostic)
 			}
 		}
+	} else if strings.HasPrefix(line, cmdPrefix) || strings.HasPrefix(line, plyPrefix) || strings.Contains(line, "sm_panel_commands ") || strings.Contains(line, "sm_panel_players ") {
+		if !c.truncated && (strings.HasPrefix(line, cmdPrefix) || strings.HasPrefix(line, plyPrefix)) && c.child != nil && c.child.commands != nil {
+			c.child.commands.receive(line)
+		}
 	} else if strings.HasPrefix(line, statsPrefix) {
 		if c.truncated {
 			c.stats.dropped.Add(1)
@@ -116,6 +120,7 @@ type gameProcess struct {
 	done      chan struct{}
 	started   time.Time
 	bridge    *configBridge
+	commands  *commandsBridge
 }
 
 type gameStatus struct {
@@ -142,6 +147,9 @@ type supervisor struct {
 
 	subMu       sync.Mutex
 	subscribers map[chan serverEvent]struct{}
+	cmdMu          sync.Mutex
+	cachedCommands []CommandInfo
+	commandsCached bool
 }
 
 func (s *supervisor) initLogs() {
@@ -250,6 +258,10 @@ func (s *supervisor) consoleCommand(command string) error {
 	if child == nil {
 		return errNotRunning
 	}
+	trimmed := strings.TrimSpace(command)
+	if strings.HasPrefix(trimmed, "changelevel ") || strings.HasPrefix(trimmed, "map ") {
+		s.invalidateCommands()
+	}
 	if err := child.write(command); err != nil {
 		return err
 	}
@@ -287,6 +299,7 @@ func (s *supervisor) start() error {
 	}
 	s.initLogs()
 	s.initRCONPassword()
+	s.invalidateCommands()
 	if err := s.launch.prepare(&s.logs); err != nil {
 		return s.failStart(fmt.Errorf("prepare game files: %w", err))
 	}
@@ -295,7 +308,7 @@ func (s *supervisor) start() error {
 		return s.failStart(fmt.Errorf("open game console: %w", err))
 	}
 	defer slave.Close()
-	child := &gameProcess{console: master, consoleFD: masterFD, done: make(chan struct{}), started: time.Now(), bridge: &configBridge{}}
+	child := &gameProcess{console: master, consoleFD: masterFD, done: make(chan struct{}), started: time.Now(), bridge: &configBridge{}, commands: newCommandsBridge()}
 	out := &console{logs: &s.logs, stats: s.stats, supervisor: s, child: child, line: make([]byte, 0, lineLimit)}
 	if s.rconPassword != "" {
 		out.secrets = append(out.secrets, s.rconPassword, hex.EncodeToString([]byte(s.rconPassword)))
@@ -339,6 +352,7 @@ func (s *supervisor) start() error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.child = nil
+		s.invalidateCommands()
 		s.query = queryInfo{}
 		if s.state == "running" {
 			s.state = "crashed"
@@ -375,6 +389,7 @@ func (p *gameProcess) write(command string) error {
 func (s *supervisor) stop(restart bool) error {
 	s.mu.Lock()
 	child := s.child
+	s.invalidateCommands()
 	if restart {
 		s.state = "restarting"
 		s.query = queryInfo{}
@@ -429,6 +444,7 @@ func (s *supervisor) changeMap(name string) error {
 	if s.child == nil || s.state != "running" {
 		return errNotRunning
 	}
+	s.invalidateCommands()
 	return s.child.write("changelevel " + name)
 }
 

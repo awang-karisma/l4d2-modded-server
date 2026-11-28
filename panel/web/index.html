@@ -24,10 +24,11 @@
       <nav class="index" aria-label="Server tools">
         <a href="#server" data-view="server" aria-current="page"><span>01</span> Server</a>
         <a href="#console" data-view="console"><span>02</span> Console</a>
-        <a href="#maps" data-view="maps"><span>03</span> Maps</a>
-        <a href="#mods" data-view="mods"><span>04</span> Mods</a>
-        <a href="#rankings" data-view="rankings"><span>05</span> Rankings</a>
-        <a href="#config" data-view="config"><span>06</span> Config</a>
+        <a href="#commands" data-view="commands"><span>03</span> Commands</a>
+        <a href="#maps" data-view="maps"><span>04</span> Maps</a>
+        <a href="#mods" data-view="mods"><span>05</span> Mods</a>
+        <a href="#rankings" data-view="rankings"><span>06</span> Rankings</a>
+        <a href="#config" data-view="config"><span>07</span> Config</a>
       </nav>
 
       <main id="workspace" tabindex="-1">
@@ -100,6 +101,51 @@
             <button type="button" class="chip">stats</button>
           </div>
           <p class="feedback" id="console-feedback" role="status"></p>
+        </section>
+
+        <section id="view-commands" aria-labelledby="title-commands" hidden>
+          <header class="view-heading">
+            <div><h1 id="title-commands">Commands</h1><p>Dynamic SourceMod and admin commands catalog and executor.</p></div>
+            <button type="button" data-refresh="commands">Refresh</button>
+          </header>
+          <div class="commands-layout">
+            <div class="commands-catalog">
+              <div class="commands-search-bar">
+                <input type="search" id="commands-search" placeholder="Search commands, descriptions, plugins, flags..." autocomplete="off">
+              </div>
+              <div class="commands-categories" id="commands-categories" role="tablist" aria-label="Command categories"></div>
+              <div class="commands-list" id="commands-list" role="listbox" aria-label="Available commands">
+                <p class="empty" id="commands-status">Loading commands&hellip;</p>
+              </div>
+            </div>
+            <div class="commands-executor">
+              <div class="command-empty-prompt" id="command-empty-prompt">
+                <p class="empty">Select a command from the catalog to configure arguments and execute.</p>
+              </div>
+              <div class="command-detail" id="command-detail" hidden>
+                <header class="command-detail-header">
+                  <h2 id="command-name"></h2>
+                  <div class="command-badges">
+                    <span class="badge-plugin" id="command-plugin" hidden></span>
+                    <span class="badge-flag" id="command-flag" hidden></span>
+                  </div>
+                </header>
+                <p class="command-description" id="command-description"></p>
+                <form id="command-form" class="command-form">
+                  <div class="command-param-fields" id="command-param-fields"></div>
+                  <div class="command-preview-wrap">
+                    <span class="command-preview-label">Preview</span>
+                    <code class="command-preview" id="command-preview"></code>
+                  </div>
+                  <div class="command-actions">
+                    <button type="submit" id="command-execute" class="primary">Execute Command</button>
+                    <button type="button" id="command-copy">Copy</button>
+                  </div>
+                  <p class="feedback" id="command-feedback" role="status"></p>
+                </form>
+              </div>
+            </div>
+          </div>
         </section>
 
         <section id="view-maps" aria-labelledby="title-maps" hidden>

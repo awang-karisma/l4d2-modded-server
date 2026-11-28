@@ -18,6 +18,8 @@ public Plugin myinfo =
 public void OnPluginStart()
 {
 	RegServerCmd("sm_panel_config", Command_PanelConfig);
+	RegServerCmd("sm_panel_commands", Command_PanelCommands);
+	RegServerCmd("sm_panel_players", Command_PanelPlayers);
 	PrintToServer("[L4D2CFG/1] ready startup");
 	HookEvent("infected_death", Event_InfectedDeath);
 	HookEvent("player_death", Event_PlayerDeath);
@@ -122,6 +124,150 @@ public Action Command_PanelConfig(int args)
 		strcopy(hex, sizeof(hex), "-");
 	}
 	PrintConfigReply(nonce, name, "ok", hex);
+	return Plugin_Handled;
+}
+
+static bool IsValidNonce(const char[] nonce)
+{
+	if (strlen(nonce) != 32)
+	{
+		return false;
+	}
+	for (int i = 0; i < 32; i++)
+	{
+		if (!((nonce[i] >= '0' && nonce[i] <= '9') || (nonce[i] >= 'a' && nonce[i] <= 'f')))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+static void HexEncodeString(const char[] input, char[] output, int maxlen)
+{
+	int len = strlen(input);
+	if (len == 0)
+	{
+		strcopy(output, maxlen, "-");
+		return;
+	}
+	static const char hexDigits[] = "0123456789abcdef";
+	int outPos = 0;
+	for (int i = 0; i < len && outPos + 2 < maxlen; i++)
+	{
+		int byteVal = input[i] & 0xFF;
+		output[outPos++] = hexDigits[(byteVal >>> 4) & 0x0F];
+		output[outPos++] = hexDigits[byteVal & 0x0F];
+	}
+	output[outPos] = '\0';
+}
+
+public Action Command_PanelCommands(int args)
+{
+	if (args < 1)
+	{
+		return Plugin_Handled;
+	}
+	char nonce[34];
+	GetCmdArg(1, nonce, sizeof(nonce));
+	if (!IsValidNonce(nonce))
+	{
+		return Plugin_Handled;
+	}
+
+	CommandIterator iter = new CommandIterator();
+	if (iter == null)
+	{
+		return Plugin_Handled;
+	}
+
+	PrintToServer("[L4D2CMD/1] %s start", nonce);
+
+	char name[64];
+	char desc[256];
+	char flagLetters[32];
+	char pluginFile[PLATFORM_MAX_PATH];
+	char hexDesc[513];
+	char hexPlugin[PLATFORM_MAX_PATH * 2 + 1];
+	int count = 0;
+
+	while (iter.Next())
+	{
+		if (iter.ConVarFlags & FCVAR_HIDDEN)
+		{
+			continue;
+		}
+
+		iter.GetName(name, sizeof(name));
+		iter.GetDescription(desc, sizeof(desc));
+		int adminFlags = iter.AdminFlags;
+		FlagBitsToString(adminFlags, flagLetters, sizeof(flagLetters));
+		if (flagLetters[0] == '\0')
+		{
+			strcopy(flagLetters, sizeof(flagLetters), "-");
+		}
+
+		Handle plugin = iter.Plugin;
+		if (plugin != null)
+		{
+			GetPluginFilename(plugin, pluginFile, sizeof(pluginFile));
+		}
+		else
+		{
+			strcopy(pluginFile, sizeof(pluginFile), "engine");
+		}
+
+		HexEncodeString(desc, hexDesc, sizeof(hexDesc));
+		HexEncodeString(pluginFile, hexPlugin, sizeof(hexPlugin));
+
+		PrintToServer("[L4D2CMD/1] %s item %s %d %s %s %s", nonce, name, adminFlags, flagLetters, hexDesc, hexPlugin);
+		count++;
+	}
+
+	delete iter;
+	PrintToServer("[L4D2CMD/1] %s done %d", nonce, count);
+	return Plugin_Handled;
+}
+
+public Action Command_PanelPlayers(int args)
+{
+	if (args < 1)
+	{
+		return Plugin_Handled;
+	}
+	char nonce[34];
+	GetCmdArg(1, nonce, sizeof(nonce));
+	if (!IsValidNonce(nonce))
+	{
+		return Plugin_Handled;
+	}
+
+	PrintToServer("[L4D2PLY/1] %s start", nonce);
+
+	int count = 0;
+	for (int i = 1; i <= MaxClients; i++)
+	{
+		if (!IsClientInGame(i) || IsClientInKickQueue(i))
+		{
+			continue;
+		}
+
+		int userid = GetClientUserId(i);
+		char name[MAX_NAME_LENGTH];
+		GetClientName(i, name, sizeof(name));
+		int team = GetClientTeam(i);
+		bool alive = IsPlayerAlive(i);
+		int health = alive ? GetClientHealth(i) : 0;
+		bool isBot = IsFakeClient(i);
+
+		char hexName[MAX_NAME_LENGTH * 2 + 1];
+		HexEncodeUtf8Name(name, hexName, sizeof(hexName));
+
+		PrintToServer("[L4D2PLY/1] %s item %d %d %d %d %d %s", nonce, userid, team, alive ? 1 : 0, health, isBot ? 1 : 0, hexName);
+		count++;
+	}
+
+	PrintToServer("[L4D2PLY/1] %s done %d", nonce, count);
 	return Plugin_Handled;
 }
 
