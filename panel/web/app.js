@@ -10,6 +10,8 @@ const number = new Intl.NumberFormat();
 const ledgerIndex = n => String(n).padStart(2, '0');
 let view;
 let busy = false;
+let workshopSubmitting = false;
+let renderedWorkshop;
 let renderedMaps = '';
 let renderedMods;
 let renderedRankings;
@@ -45,7 +47,9 @@ async function api(endpoint, body) {
   if (response.status === 401) throw new Error('Sign in as admin by reloading the dashboard.');
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
-    throw new Error(payload?.error || `HTTP ${response.status}`);
+    const error = new Error(payload?.error || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
   }
   return response.json();
 }
@@ -93,6 +97,7 @@ function showView() {
   }
   document.title = `${view[0].toUpperCase()}${view.slice(1)} / Field Ledger`;
   load(view === 'server' ? 'logs' : view);
+  if (view === 'maps') load('workshop');
 }
 
 function uptime(seconds) {
@@ -120,7 +125,12 @@ function updateButtons() {
     el.disabled = busy || Boolean(errors.maps) || !running() || el.dataset.name.toLowerCase() === currentMap;
   }
   for (const el of byId('mod-list').querySelectorAll('button')) el.disabled = busy || Boolean(errors.mods);
-  byId('apply-restart').disabled = busy || Boolean(errors.mods) || !['running', 'stopped', 'crashed'].includes(state);
+  const canApply = !busy && !errors.mods && ['running', 'stopped', 'crashed'].includes(state);
+  byId('apply-restart').disabled = !canApply;
+  byId('workshop-restart').disabled = !canApply;
+  text('workshop-restart', running() ? 'Apply & restart' : 'Apply & start');
+  byId('workshop-submit').disabled = workshopSubmitting || inflight.has('workshop') || !data.workshop || Boolean(errors.workshop) || data.workshop.state === 'running';
+  byId('workshop-url').readOnly = workshopSubmitting || data.workshop?.state === 'running';
   for (const el of document.querySelectorAll('[data-refresh]')) el.disabled = inflight.has(el.dataset.refresh);
 }
 
@@ -220,6 +230,7 @@ function renderMods() {
   const detail = error ? `Mod inventory unavailable: ${error}` : !mods ? 'Reading installed mods\u2026' : !mods.length ? 'No mods found. Drop VPK add-ons or SMX plugins into the mods volume, then refresh.' : '';
   message('mods-message', detail, error ? 'error' : '');
   byId('apply-mods').hidden = !data.mods?.pending_restart;
+  renderWorkshopApply();
   const key = JSON.stringify(mods);
   if (key === renderedMods) return;
   renderedMods = key;
@@ -279,7 +290,74 @@ function renderRankings() {
   byId('ranking-rows').replaceChildren(fragment);
 }
 
-const render = { status: renderStatus, logs: renderLogs, maps: renderMaps, mods: renderMods, rankings: renderRankings };
+function renderWorkshopApply() {
+  const job = data.workshop;
+  byId('apply-workshop').hidden = !data.mods?.pending_restart || job?.state === 'running' || !job?.items.some(item => item.status === 'installed');
+}
+
+function renderWorkshop() {
+  const job = data.workshop;
+  const error = errors.workshop;
+  const phases = { running: 'Installing', complete: 'Install complete', partial: 'Install partially complete', failed: 'Install failed' };
+  const tone = error || job?.state === 'failed' ? 'error' : ['running', 'partial'].includes(job?.state) ? 'wait' : '';
+  let summary = '';
+  if (error) summary = `Workshop status unavailable: ${error} Retrying automatically.`;
+  else if (!job) summary = 'Checking Workshop status\u2026';
+  else if (job.state === 'running' && !job.total) summary = 'Reading the Workshop item or collection\u2026';
+  else if (job.state !== 'idle') {
+    summary = `${phases[job.state]}.`;
+    if (job.total) summary += ` ${job.finished} of ${job.total} items processed.`;
+    if (job.error) summary += ` ${job.error}`;
+  }
+  message('workshop-status', summary, tone);
+  renderWorkshopApply();
+  const key = JSON.stringify(job);
+  if (key === renderedWorkshop) return;
+  renderedWorkshop = key;
+  const fragment = document.createDocumentFragment();
+  const statuses = { installed: ['Installed', 'live'], skipped: ['Skipped', ''], failed: ['Failed', 'error'] };
+  for (const [index, item] of (job?.items || []).entries()) {
+    const label = `Workshop item ${item.id}`;
+    const detail = item.title ? `${label}${item.message ? ` / ${item.message}` : ''}` : (item.message || '');
+    const row = ledgerRow(index, item.title || label, detail);
+    const [status, stateTone] = statuses[item.status];
+    const badge = node('span', status, 'annotation');
+    badge.dataset.tone = stateTone;
+    row.append(badge);
+    fragment.append(row);
+  }
+  byId('workshop-items').replaceChildren(fragment);
+  if (job?.state !== 'running' && job?.items.some(item => item.status === 'installed')) refresh('mods');
+}
+
+async function submitWorkshop(event) {
+  event.preventDefault();
+  if (byId('workshop-submit').disabled) return;
+  const input = byId('workshop-url');
+  workshopSubmitting = true;
+  updateButtons();
+  message('workshop-feedback', 'Starting the Workshop install\u2026', 'wait');
+  try {
+    data.workshop = await api('workshop', { url: input.value.trim() });
+    delete errors.workshop;
+    input.value = '';
+    message('workshop-feedback', '');
+    renderWorkshop();
+  } catch (error) {
+    if (error.status === 409) {
+      message('workshop-feedback', 'Another install is in progress. Checking its status.', 'wait');
+      await load('workshop');
+      message('workshop-feedback', '');
+    } else {
+      message('workshop-feedback', errorText(error), 'error');
+    }
+  } finally {
+    workshopSubmitting = false;
+    updateButtons();
+  }
+}
+
+const render = { status: renderStatus, logs: renderLogs, maps: renderMaps, mods: renderMods, rankings: renderRankings, workshop: renderWorkshop };
 
 async function perform(endpoint, body, feedback, waiting, success, refreshEndpoints = []) {
   if (busy) return;
@@ -308,7 +386,7 @@ async function perform(endpoint, body, feedback, waiting, success, refreshEndpoi
 function serverAction(action, scope) {
   const waiting = { start: 'Starting the game\u2026', stop: 'Waiting for the game to quit\u2026', restart: 'Restarting the game\u2026' };
   const success = { start: 'Game process started.', stop: 'Game process stopped.', restart: 'Game process restarted.' };
-  const refreshEndpoints = scope === 'mods' ? ['status', 'mods'] : ['status', 'logs'];
+  const refreshEndpoints = scope === 'workshop' ? ['status', 'mods', 'maps'] : scope === 'mods' ? ['status', 'mods'] : ['status', 'logs'];
   perform('server', { action }, `${scope}-feedback`, waiting[action], success[action], refreshEndpoints);
 }
 
@@ -319,9 +397,11 @@ document.addEventListener('click', event => {
   if (endpoint) load(endpoint);
   else if (action) serverAction(action, 'server');
   else if (button.id === 'apply-restart') serverAction('restart', 'mods');
+  else if (button.id === 'workshop-restart') serverAction(running() ? 'restart' : 'start', 'workshop');
   else if (kind) perform('mods', { kind, name, enabled: enabled === 'true' }, 'mods-feedback', `Saving ${name}\u2026`, `${name}: change saved.`, ['mods']);
   else if (name) perform('maps', { name }, 'maps-feedback', `Sending changelevel for ${name}\u2026`, `Map change requested: ${name}.`, ['status']);
 });
+byId('workshop-form').addEventListener('submit', submitWorkshop);
 byId('map-filter').addEventListener('input', () => {
   renderMaps();
   updateButtons();
@@ -330,6 +410,7 @@ window.addEventListener('hashchange', showView);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 
 function tick() {
+  if (!workshopSubmitting && (!data.workshop || errors.workshop || data.workshop.state === 'running')) load('workshop');
   if (document.hidden) return;
   load('status');
   if (view === 'server') load('logs');

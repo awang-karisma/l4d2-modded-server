@@ -28,12 +28,11 @@ type modItem struct {
 	Name    string `json:"name"`
 	Enabled bool   `json:"enabled"`
 	Managed bool   `json:"managed"`
-	path    string
 }
 
 func validModName(name, extension string) bool {
 	return len(name) > len(extension) && len(name) <= 255 && strings.HasSuffix(name, extension) &&
-		!strings.ContainsAny(name, `/\`) && utf8.ValidString(name) && strings.IndexFunc(name, unicode.IsControl) < 0
+		name[0] != '.' && !strings.ContainsAny(name, `/\`) && utf8.ValidString(name) && strings.IndexFunc(name, unicode.IsControl) < 0
 }
 
 func readDir(path string) ([]os.DirEntry, error) {
@@ -74,7 +73,7 @@ func listMods(gameDir, modsDir string, specs []modSpec) ([]modItem, error) {
 						regular = err == nil && info.Mode().IsRegular()
 					}
 					if regular {
-						mods = append(mods, modItem{Kind: spec.kind, Name: name, Enabled: enabled, Managed: managed, path: path})
+						mods = append(mods, modItem{Kind: spec.kind, Name: name, Enabled: enabled, Managed: managed})
 						seen[name] = true
 					}
 				}

@@ -104,7 +104,7 @@ type gameStatus struct {
 }
 
 type supervisor struct {
-	command          string
+	launch           launchConfig
 	stats            *statsStore
 	logs             logRing
 	mu               sync.Mutex
@@ -119,6 +119,9 @@ func (s *supervisor) start() error {
 	if s.child != nil {
 		return errRunning
 	}
+	if err := s.launch.prepare(&s.logs); err != nil {
+		return s.failStart(fmt.Errorf("prepare game files: %w", err))
+	}
 	input, stdin, err := os.Pipe()
 	if err != nil {
 		return s.failStart(err)
@@ -130,7 +133,8 @@ func (s *supervisor) start() error {
 	}
 	out := &console{logs: &s.logs, stats: s.stats, line: make([]byte, 0, lineLimit)}
 	s.query = queryInfo{}
-	cmd := exec.Command(s.command)
+	cmd := exec.Command(s.launch.binary, s.launch.args()...)
+	cmd.Dir = s.launch.serverDir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, out, out
 	for _, variable := range os.Environ() {
 		if !strings.HasPrefix(variable, "PANEL_PASSWORD=") {

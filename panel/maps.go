@@ -33,7 +33,7 @@ func validMapName(name string) bool {
 	return true
 }
 
-func listMaps(gameDir, modsDir string) ([]mapItem, error) {
+func listMaps(gameDir string) ([]mapItem, error) {
 	catalog := make(map[string]mapItem)
 	add := func(name, source string) {
 		if validMapName(name) {
@@ -74,15 +74,22 @@ func listMaps(gameDir, modsDir string) ([]mapItem, error) {
 	if err := addLoose(gameDir, "base game"); err != nil {
 		return nil, err
 	}
-	mods, err := listMods(gameDir, modsDir, modSpecs[:1])
+	// A user VPK is available only at its installed path after startup prep.
+	addons := filepath.Join(gameDir, modSpecs[0].installed)
+	entries, err = readDir(addons)
 	if err != nil {
 		return nil, err
 	}
-	for _, mod := range mods {
-		if !mod.Enabled {
+	for _, entry := range entries {
+		name := entry.Name()
+		if !validModName(name, modSpecs[0].extension) {
 			continue
 		}
-		file, err := os.Open(mod.path)
+		path := filepath.Join(addons, name)
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		file, err := os.Open(path)
 		if err != nil {
 			continue
 		}
@@ -92,7 +99,7 @@ func listMaps(gameDir, modsDir string) ([]mapItem, error) {
 			continue // Other maps remain available if an add-on directory is invalid.
 		}
 		for _, name := range names {
-			add(name, mod.Name)
+			add(name, entry.Name())
 		}
 	}
 	maps := make([]mapItem, 0, len(catalog))

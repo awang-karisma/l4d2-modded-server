@@ -73,6 +73,25 @@
             <div><h1 id="title-maps">Maps</h1><p>Change the running server to an installed map.</p></div>
             <button type="button" data-refresh="maps">Refresh</button>
           </header>
+          <section class="workshop" aria-labelledby="workshop-heading">
+            <div class="workshop-top">
+              <div><h2 id="workshop-heading">Steam Workshop</h2><p>Install a public Left 4 Dead 2 item or collection. New add-ons load on the next game start.</p></div>
+              <form id="workshop-form">
+                <label for="workshop-url">Steam Workshop URL</label>
+                <div class="workshop-controls">
+                  <input type="url" id="workshop-url" name="url" placeholder="https://steamcommunity.com/&hellip;" maxlength="2048" required>
+                  <button type="submit" id="workshop-submit" class="primary" disabled>Install</button>
+                </div>
+              </form>
+            </div>
+            <p class="feedback" id="workshop-status" role="status">Checking Workshop status&hellip;</p>
+            <p class="feedback" id="workshop-feedback" role="status"></p>
+            <ul class="ledger workshop-items" id="workshop-items" aria-label="Workshop install results"></ul>
+            <div class="apply-strip" id="apply-workshop" hidden>
+              <div><strong>Workshop add-ons installed</strong><p>Start or restart to load them and refresh the map catalog.</p></div>
+              <button type="button" id="workshop-restart" class="primary" disabled>Apply &amp; restart</button>
+            </div>
+          </section>
           <div class="ledger-toolbar">
             <label for="map-filter">Find a map</label>
             <input type="search" id="map-filter" placeholder="Name or source" autocomplete="off">

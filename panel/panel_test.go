@@ -80,7 +80,8 @@ while IFS= read -r line; do
   fi
 done
 `), 0700)
-	game := &supervisor{command: command, stats: stats, state: "stopped"}
+	launch := launchConfig{serverDir: dir, gameDir: filepath.Join(dir, "left4dead2"), modsDir: filepath.Join(dir, "mods"), configDir: filepath.Join(dir, "config"), binary: command}
+	game := &supervisor{launch: launch, stats: stats, state: "stopped"}
 	if err := game.start(); err != nil {
 		t.Fatal(err)
 	}
@@ -136,19 +137,23 @@ func TestStatsValidationAndConsoleBounds(t *testing.T) {
 	}
 }
 
-func TestVPKDirectoryAndModToggle(t *testing.T) {
-	tree := append([]byte("bsp\x00maps\x00custom_map\x00"), make([]byte, 18)...)
+func vpkFixture(name string, version uint32) []byte {
+	tree := append([]byte("bsp\x00maps\x00"+name+"\x00"), make([]byte, 18)...)
 	tree[len(tree)-2], tree[len(tree)-1] = 0xff, 0xff
 	tree = append(tree, 0, 0, 0)
+	header := make([]byte, 12)
+	if version == 2 {
+		header = make([]byte, 28)
+	}
+	binary.LittleEndian.PutUint32(header, 0x55aa1234)
+	binary.LittleEndian.PutUint32(header[4:], version)
+	binary.LittleEndian.PutUint32(header[8:], uint32(len(tree)))
+	return append(header, tree...)
+}
+
+func TestVPKDirectoryAndModToggle(t *testing.T) {
 	for _, version := range []uint32{1, 2} {
-		header := make([]byte, 12)
-		if version == 2 {
-			header = make([]byte, 28)
-		}
-		binary.LittleEndian.PutUint32(header, 0x55aa1234)
-		binary.LittleEndian.PutUint32(header[4:], version)
-		binary.LittleEndian.PutUint32(header[8:], uint32(len(tree)))
-		data := append(header, tree...)
+		data := vpkFixture("custom_map", version)
 		maps, err := vpkMaps(bytes.NewReader(data))
 		if err != nil || !slices.Equal(maps, []string{"custom_map"}) {
 			t.Fatalf("version %d: %v %v", version, maps, err)
@@ -163,14 +168,18 @@ func TestVPKDirectoryAndModToggle(t *testing.T) {
 		file(t, filepath.Join(game, "maps/c1m1_hotel.bsp"), nil, 0600)
 		file(t, filepath.Join(filepath.Dir(game), "left4dead2_dlc2/maps/c6m1_riverbank.bsp"), nil, 0600)
 		file(t, filepath.Join(mods, "addons/campaign.vpk"), data, 0600)
-		items, err := listMaps(game, mods)
+		launch := launchConfig{gameDir: game, modsDir: mods, configDir: filepath.Join(dir, "config")}
+		if err := launch.prepare(&logRing{}); err != nil {
+			t.Fatal(err)
+		}
+		items, err := listMaps(game)
 		if err != nil || len(items) != 3 || items[2].Source != "campaign.vpk" {
 			t.Fatalf("catalog: %v %v", items, err)
 		}
 		if changed, err := toggleMod(mods, "vpk", "campaign.vpk", false); !changed || err != nil {
 			t.Fatalf("disable: %v %v", changed, err)
 		}
-		items, err = listMaps(game, mods)
+		items, err = listMaps(game)
 		if err != nil || len(items) != 2 {
 			t.Fatalf("disabled catalog: %v %v", items, err)
 		}

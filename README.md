@@ -80,16 +80,30 @@ docker run --rm -u 0 \
 ### `.vpk` Campaigns & Workshop Addons
 1. Drop `.vpk` files into `mods/addons/`.
 2. Enable or disable them from the Web Dashboard (which moves files between `mods/addons/` and `mods/addons/disabled/` and marks changes as pending until you click **Apply / Restart**), or restart manually (`docker compose restart`).
-3. On startup, `entrypoint.sh` clears stale managed symlinks and re-links only active `mods/addons/*.vpk` files.
+3. On every server start/restart, `l4d2-panel` clears stale managed symlinks and re-links only active `mods/addons/*.vpk` files.
 4. Removing a `.vpk` or moving it to `disabled/` removes its symlink on the next restart.
 5. Collisions with non-managed or framework files at the destination are skipped with a warning in logs rather than overwritten.
+
+### Steam Workshop Maps & Collections
+1. In the **Maps** tab, paste a public Left 4 Dead 2 Steam Workshop item or collection URL (`https://steamcommunity.com/sharedfiles/filedetails/?id=...`).
+2. `l4d2-panel` downloads `.vpk` files directly from Steam's public Workshop CDN (no Steam login or SteamCMD required).
+3. Downloads are bounded (2 GiB per item, 8 GiB per job, up to 64 items / depth 3 for collections); collection failures or non-L4D2/private items are reported per item as partial results.
+4. Files are saved as `mods/addons/workshop-<id>.vpk` (existing active or disabled `workshop-<id>.vpk` files are skipped without overwriting) and require **Apply / Restart** to load.
 
 ### SourceMod Plugins, Extensions & Configs
 1. Drop compiled `.smx` plugins into `mods/sourcemod/plugins/`.
 2. Place supporting files in `mods/sourcemod/{configs,extensions,gamedata,translations}/` and plugin `.cfg` files in `mods/cfg/sourcemod/`.
 3. Toggling a user `.smx` in the Web Dashboard moves it between `mods/sourcemod/plugins/` and `mods/sourcemod/plugins/disabled/` and marks changes as pending (`pending_restart`) until you click **Apply / Restart**.
-4. On startup, `entrypoint.sh` clears previously managed symlinks in `left4dead2/addons/sourcemod/plugins/`, links only active top-level `mods/sourcemod/plugins/*.smx`, and overlays other SourceMod subdirectories (excluding `plugins/disabled/` and top-level `plugins/*.smx` so disabled or removed plugins are never copied back).
-5. Bundled SourceMod plugins (such as `basecommands.smx` and `l4d2_panel_stats.smx`) are preserved; if a host `.smx` has the same filename as a bundled plugin, `entrypoint.sh` logs a warning and skips linking it.
+4. On every server start/restart, `l4d2-panel` clears previously managed symlinks in `left4dead2/addons/sourcemod/plugins/`, links only active top-level `mods/sourcemod/plugins/*.smx`, and overlays other SourceMod subdirectories (excluding `plugins/disabled/` and top-level `plugins/*.smx` so disabled or removed plugins are never copied back).
+5. Bundled SourceMod plugins (such as `basecommands.smx` and `l4d2_panel_stats.smx`) are preserved; if a host `.smx` has the same filename as a bundled plugin, `l4d2-panel` logs a warning and skips linking it.
+
+### Config Sync, Env Overrides & Map Catalog
+On every game start/restart, `l4d2-panel` syncs configs in order:
+1. Overlays `mods/cfg/` into `left4dead2/cfg/`.
+2. Copies `config/server.cfg` to `left4dead2/cfg/server.cfg`, non-empty `config/host.txt` and `config/motd.txt` to `left4dead2/`, and `config/admins_simple.ini` (plus deduplicated `SM_ADMINS`) to `left4dead2/addons/sourcemod/configs/admins_simple.ini`.
+3. Regenerates `left4dead2/cfg/env_overrides.cfg` fresh from environment variables.
+
+The map catalog (official, `left4dead2_dlc*`/`update/maps`, and enabled custom `.vpk` maps) and map change commands remain handled natively in `l4d2-panel` (Go).
 
 ## Admin Setup
 
@@ -107,7 +121,7 @@ SM_ADMINS=STEAM_1:0:12345678,[U:1:24691356]
 
 ## Checking `sm plugins list`, Console & RCON
 
-- **Why `docker attach` does not send console commands:** `l4d2-panel` (Go) runs as `PID 1` and manages `/usr/local/bin/entrypoint.sh` -> `srcds_linux` over pipes. Container `stdin` is not wired as an interactive TTY to `srcds_linux`.
+- **Why `docker attach` does not send console commands:** `l4d2-panel` (Go) runs as `PID 1` and directly executes `srcds_linux` (working directory `/server`) over pipes. Container `stdin` is not wired as an interactive TTY to `srcds_linux`.
 - **Viewing console output:** `srcds_linux` stdout/stderr is captured into the dashboard's read-only **Game console** on the **Server** tab (`docker compose logs -f l4d2` shows `l4d2-panel` process logs, and in-game log files are stored separately in the `l4d2_logs` volume at `/server/left4dead2/logs`).
 - **Running `sm plugins list` / admin commands:** Set a strong `RCON_PASSWORD` in `.env`, then connect via in-game developer console or an authenticated RCON client over TCP `27015`:
   ```text

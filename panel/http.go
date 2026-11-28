@@ -29,6 +29,7 @@ type panel struct {
 	operation        chan struct{}
 	ctx              context.Context
 	pending          bool // Guarded by operation.
+	workshop         workshopService
 }
 
 func (p *panel) acquire(ctx context.Context) bool {
@@ -72,6 +73,7 @@ func (p *panel) handler(password string) http.Handler {
 	mux.HandleFunc("/api/server", p.mutation(p.serverAction))
 	mux.HandleFunc("/api/maps", p.readWrite(p.maps, p.mapAction))
 	mux.HandleFunc("/api/mods", p.readWrite(p.mods, p.modAction))
+	mux.HandleFunc("/api/workshop", p.readWrite(p.workshopStatus, p.workshopStart))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, 404, "API endpoint not found") })
 	files := http.FileServerFS(assets)
 	mux.Handle("/", files)
@@ -255,8 +257,12 @@ func (p *panel) serverAction(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (p *panel) maps(w http.ResponseWriter, _ *http.Request) {
-	maps, err := listMaps(p.gameDir, p.modsDir)
+func (p *panel) maps(w http.ResponseWriter, r *http.Request) {
+	if !p.acquire(r.Context()) {
+		return
+	}
+	defer p.release()
+	maps, err := listMaps(p.gameDir)
 	if err != nil {
 		log.Printf("map scan: %v", err)
 		writeError(w, http.StatusInternalServerError, "could not read the map catalog")
@@ -282,7 +288,7 @@ func (p *panel) mapAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer p.release()
-	maps, err := listMaps(p.gameDir, p.modsDir)
+	maps, err := listMaps(p.gameDir)
 	if err != nil {
 		log.Printf("map scan: %v", err)
 		writeError(w, http.StatusInternalServerError, "could not read the map catalog")

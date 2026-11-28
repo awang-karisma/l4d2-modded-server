@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -31,6 +30,10 @@ func main() {
 func run() (result error) {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
+	launch, err := readLaunchConfig()
+	if err != nil {
+		return fmt.Errorf("resolve game launch paths: %w", err)
+	}
 	listener, err := net.Listen("tcp", env("PANEL_ADDR", ":8080"))
 	if err != nil {
 		return fmt.Errorf("listen for dashboard: %w", err)
@@ -41,11 +44,11 @@ func run() (result error) {
 		return fmt.Errorf("open rankings database: %w", err)
 	}
 	defer func() { result = errors.Join(result, stats.close()) }()
-	game := &supervisor{command: env("PANEL_GAME_COMMAND", "/usr/local/bin/entrypoint.sh"), stats: stats, state: "stopped"}
+	game := &supervisor{launch: launch, stats: stats, state: "stopped"}
 	p := &panel{
 		game: game, stats: stats,
-		gameDir: env("GAME_DIR", filepath.Join(env("SERVER_DIR", "/server"), "left4dead2")),
-		modsDir: env("MODS_DIR", "/mods"), operation: make(chan struct{}, 1),
+		gameDir: launch.gameDir,
+		modsDir: launch.modsDir, operation: make(chan struct{}, 1),
 		ctx: ctx,
 	}
 	if ctx.Err() == nil && !strings.EqualFold(env("PANEL_AUTOSTART", "true"), "false") {
@@ -53,7 +56,7 @@ func run() (result error) {
 			log.Print(err)
 		}
 	}
-	go game.pollQuery(ctx, queryTarget(env("BIND_IP", "0.0.0.0"), env("PORT", "27015")))
+	go game.pollQuery(ctx, queryTarget(launch.bindIP, launch.port))
 	httpServer := &http.Server{
 		Handler:           p.handler(os.Getenv("PANEL_PASSWORD")),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
@@ -79,6 +82,7 @@ func run() (result error) {
 		_ = httpServer.Close()
 	}
 	stop()
+	p.workshop.wait()
 	p.acquire(context.Background())
 	defer p.release()
 	return errors.Join(result, game.stop(false))

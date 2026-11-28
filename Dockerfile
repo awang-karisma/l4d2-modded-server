@@ -131,8 +131,7 @@ RUN if ! [[ "${L4D2_UID}" =~ ^[0-9]+$ ]] || ! [[ "${L4D2_GID}" =~ ^[0-9]+$ ]] ||
     done
 
 COPY --from=panel-builder /out/l4d2-panel /usr/local/bin/l4d2-panel
-COPY entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod 0755 /usr/local/bin/l4d2-panel /usr/local/bin/entrypoint.sh
+RUN chmod 0755 /usr/local/bin/l4d2-panel
 
 EXPOSE 27015/udp 27015/tcp 8080/tcp
 

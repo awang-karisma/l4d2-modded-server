@@ -26,7 +26,7 @@ services:
       PANEL_ADDR: ":8080"
       PANEL_PASSWORD: ${PANEL_PASSWORD:-}
       PANEL_AUTOSTART: ${PANEL_AUTOSTART:-true}
-      PANEL_GAME_COMMAND: ${PANEL_GAME_COMMAND:-/usr/local/bin/entrypoint.sh}
+      SRCDS_BIN: ${SRCDS_BIN:-}
       STATS_DB_PATH: ${STATS_DB_PATH:-/data/rankings.db}
       BIND_IP: ${BIND_IP:-0.0.0.0}
       PORT: ${PORT:-27015}
