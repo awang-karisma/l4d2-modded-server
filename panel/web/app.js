@@ -20,6 +20,16 @@ let renderedWorkshop;
 let knownWorkshopJobs = new Set();
 let seenWorkshopInstalls = new Set();
 let renderedMaps = '';
+const mapGroupOpen = new Map();
+const searchedMapGroupOpen = new Map();
+let mapSearchTerm = '';
+const mapOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const builtinCampaigns = {
+  1: 'Dead Center', 2: 'Dark Carnival', 3: 'Swamp Fever', 4: 'Hard Rain',
+  5: 'The Parish', 6: 'The Passing', 7: 'The Sacrifice', 8: 'No Mercy',
+  9: 'Crash Course', 10: 'Death Toll', 11: 'Dead Air', 12: 'Blood Harvest',
+  13: 'Cold Stream', 14: 'The Last Stand'
+};
 let renderedMods;
 let renderedRankings;
 let renderedLogs = '';
@@ -254,30 +264,70 @@ function actionButton(label, name) {
   return el;
 }
 
+function mapGroup(item) {
+  if (item.category === 'builtin') {
+    const campaign = /^c(\d+)m\d+_/i.exec(item.name);
+    const title = campaign && builtinCampaigns[Number(campaign[1])];
+    return title ? { key: `campaign:${campaign[1]}`, title, description: 'Built-in campaign' }
+      : { key: 'builtin:other', title: 'Other built-in maps', description: 'Built-in' };
+  }
+  if (item.category === 'downloaded' && item.source) {
+    return { key: `vpk:${item.source.toLowerCase()}`, title: item.source, description: 'Downloaded VPK source' };
+  }
+  return item.category === 'downloaded'
+    ? { key: 'downloaded:unknown', title: 'Unknown source', description: 'Downloaded maps' }
+    : { key: 'loose:other', title: 'Other loose maps', description: 'Unrecognized or manually installed maps' };
+}
+
 function renderMaps() {
   const catalog = data.maps?.maps;
   const current = errors.status ? '' : data.status?.map?.toLowerCase();
   const term = byId('map-filter').value.trim().toLowerCase();
+  if (term !== mapSearchTerm) {
+    searchedMapGroupOpen.clear();
+    mapSearchTerm = term;
+  }
   const category = byId('map-category').value;
   const filtered = catalog?.filter(item => (category === 'all' || item.category === category) &&
-    (item.name.toLowerCase().includes(term) || item.source.toLowerCase().includes(term)));
+    [item.name, item.source, mapGroup(item).title].some(value => (value || '').toLowerCase().includes(term)));
   const error = errors.maps;
   const detail = error ? `Map catalog unavailable: ${error}` : !catalog ? 'Loading the map catalog\u2026' : !catalog.length ? 'No maps found. Maps appear when the game or an enabled map add-on is installed.' : !filtered.length ? 'No maps match your search and map type.' : '';
   message('maps-message', detail, error ? 'error' : '');
   text('map-count', filtered ? `${filtered.length} of ${catalog.length} maps` : '');
-  const key = JSON.stringify([filtered, current]);
+  const key = JSON.stringify([filtered, current, term]);
   if (key === renderedMaps) return;
   renderedMaps = key;
+  const groups = new Map();
+  for (const item of filtered || []) {
+    const group = mapGroup(item);
+    if (!groups.has(group.key)) groups.set(group.key, { ...group, maps: [] });
+    groups.get(group.key).maps.push(item);
+  }
   const fragment = document.createDocumentFragment();
-  for (const [index, item] of (filtered || []).entries()) {
-    const live = item.name.toLowerCase() === current;
-    const type = { builtin: 'Built-in', downloaded: 'Downloaded', other: 'Other loose map' }[item.category] || 'Other loose map';
-    const meta = `${type} / ${item.source}`;
-    const row = ledgerRow(index, item.name, live ? `${meta} / Current map` : meta);
-    row.classList.toggle('map-active', live);
-    const button = actionButton(live ? 'Current map' : 'Change map', item.name);
-    row.append(button);
-    fragment.append(row);
+  for (const group of [...groups.values()].sort((a, b) => mapOrder.compare(a.title, b.title))) {
+    group.maps.sort((a, b) => mapOrder.compare(a.name, b.name));
+    const entry = node('li', undefined, 'map-group');
+    const details = node('details');
+    details.open = term ? (searchedMapGroupOpen.get(group.key) ?? true) : (mapGroupOpen.get(group.key) ?? false);
+    const summary = node('summary');
+    const identity = node('span', undefined, 'map-group-identity');
+    identity.append(node('strong', group.title), node('small', group.description));
+    const live = group.maps.some(item => item.name.toLowerCase() === current);
+    summary.append(identity, node('span', `${group.maps.length} ${group.maps.length === 1 ? 'map' : 'maps'}${live ? ' / Current map' : ''}`, 'annotation'));
+    summary.addEventListener('click', () => (term ? searchedMapGroupOpen : mapGroupOpen).set(group.key, !details.open));
+    const list = node('ul', undefined, 'ledger map-group-list');
+    for (const [index, item] of group.maps.entries()) {
+      const live = item.name.toLowerCase() === current;
+      const type = { builtin: 'Built-in', downloaded: 'Downloaded', other: 'Other loose map' }[item.category] || 'Other loose map';
+      const meta = `${type} / ${item.source}`;
+      const row = ledgerRow(index, item.name, live ? `${meta} / Current map` : meta);
+      row.classList.toggle('map-active', live);
+      row.append(actionButton(live ? 'Current map' : 'Change map', item.name));
+      list.append(row);
+    }
+    details.append(summary, list);
+    entry.append(details);
+    fragment.append(entry);
   }
   replaceRows('map-list', fragment);
 }

@@ -197,6 +197,16 @@ html:has(#view-commands:not([hidden])) { scroll-padding-top: min(35vh, 15rem); }
 .ledger li small { color: var(--muted); font-size: .78rem; }
 .ledger li button { min-width: 6.9rem; }
 .ledger .map-active strong, .ledger .row-live { color: var(--green); }
+.ledger > li.map-group { display: block; min-height: 0; padding: 0; }
+.map-group details { min-width: 0; }
+.map-group summary { display: flex; align-items: center; gap: .8rem; padding: .8rem 0; cursor: pointer; }
+.map-group summary::before { content: ''; flex: none; width: .45rem; height: .45rem; border-right: 1px solid var(--amber); border-bottom: 1px solid var(--amber); transform: rotate(-45deg); }
+.map-group details[open] > summary::before { transform: rotate(45deg); }
+.map-group summary:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+.map-group-identity { flex: 1; min-width: 0; }
+.map-group summary .annotation { text-align: right; flex-shrink: 0; }
+.map-group-list { padding-left: 1.25rem; }
+.map-group-list li:last-child { border-bottom: 0; }
 .apply-strip { display: flex; align-items: center; justify-content: space-between; gap: .85rem; border-block: 1px solid var(--amber); padding: .8rem 0; margin-bottom: .8rem; }
 .apply-strip strong { color: var(--amber-light); }
 .apply-strip p { color: var(--muted); font-size: .88rem; }
