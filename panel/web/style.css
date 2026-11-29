@@ -235,6 +235,56 @@ html:has(#view-commands:not([hidden])) { scroll-padding-top: min(35vh, 15rem); }
   .config-row { grid-template-columns: minmax(0, 1fr); gap: .3rem; padding: .8rem 0; }
   .config-live::before { content: 'Live: '; }
 }
+.admins-section { margin-top: 2.5rem; }
+.admins-summary { display: flex; justify-content: space-between; align-items: start; gap: 1rem; border-top: 1px solid var(--edge); padding: 1rem 0; }
+.admins-summary h2 { font: 700 1.6rem/1.05 var(--display); }
+.admins-summary p { color: var(--muted); font-size: .88rem; margin-top: .35rem; max-width: 60ch; }
+.admins-summary button { flex: none; margin-top: .2rem; }
+.admins-override { margin-top: .75rem; }
+.admins-configured { margin-top: 1.25rem; }
+.admins-subhead { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; padding: .55rem 0; border-bottom: 1px solid var(--edge); }
+.admins-subhead h3, .admins-role-bar h3 { margin: 0; font: 700 1.25rem/1.1 var(--display); letter-spacing: .01em; }
+.admins-subhead h4 { margin: 0; font: 700 1.05rem/1.1 var(--display); letter-spacing: .01em; }
+.admins-list, .admins-picker-list { list-style: none; margin: 0; padding: 0; }
+.admins-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: .65rem 1rem; align-items: center; min-height: 3.5rem; padding: .55rem 0; border-bottom: 1px solid var(--rule); }
+.admins-row-main { min-width: 0; }
+.admins-row-main strong { display: block; overflow-wrap: anywhere; }
+.admins-steam { display: block; color: var(--muted); font: .76rem/1.4 var(--data); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.admins-row-badges { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.admins-badge { display: inline-flex; align-items: center; padding: .2rem .5rem; font: 600 .72rem/1.2 var(--data); border: 1px solid var(--rule); background: var(--inset); color: var(--muted); white-space: nowrap; }
+.admins-badge-flags { color: var(--amber-light); border-color: #6b542a; }
+.admins-badge-source[data-source="panel"] { color: var(--green); border-color: #4f6338; }
+.admins-badge-source[data-source="env"] { color: var(--amber); border-color: #6b542a; }
+.admins-badge-source[data-source="file"] { color: var(--alert); border-color: #6f4237; }
+.admins-row-actions { display: flex; flex-wrap: wrap; gap: .45rem; justify-content: flex-end; }
+.admins-row-actions button, .admins-picker-action button { min-height: 2.25rem; padding: .35rem .75rem; font-size: .86rem; }
+.admins-remove:hover:not(:disabled) { border-color: var(--alert); color: var(--alert); background: #261816; }
+.admins-assign { margin-top: 2rem; border-top: 1px solid var(--edge); padding-top: 1.15rem; display: grid; gap: 1.35rem; }
+.admins-role-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: .85rem 1.25rem; padding: .85rem 1rem; border: 1px solid var(--rule); background: var(--panel); }
+.admins-role-controls { display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: end; flex: 1 1 24rem; justify-content: flex-end; }
+.admins-field { display: grid; gap: .3rem; min-width: 0; flex: 1 1 11rem; }
+.admins-field label { font-size: .82rem; font-weight: 600; color: var(--muted); }
+.admins-section :is(input, select) { min-width: 0; width: 100%; min-height: 2.5rem; padding: .45rem .65rem; border: 1px solid var(--edge); background: var(--inset); color: var(--text); caret-color: var(--amber); font: .9rem var(--body); }
+.admins-section input#admin-flags, .admins-section input#admin-identity { font-family: var(--data); font-size: .85rem; }
+.admins-section select option { background: var(--inset); color: var(--text); }
+.admins-section :is(input, select)::placeholder { color: var(--muted); opacity: 1; }
+.admins-section :is(input, select):disabled { opacity: .65; cursor: not-allowed; }
+.admins-pickers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; align-items: start; }
+.admins-picker { min-width: 0; }
+.admins-filter { margin-top: .65rem; }
+.admins-picker-list { max-height: 21rem; overflow: auto; scrollbar-color: var(--edge) var(--inset); }
+.admins-picker-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .6rem .85rem; align-items: center; padding: .6rem 0; border-bottom: 1px solid var(--rule); }
+.admins-picker-info { min-width: 0; }
+.admins-picker-info strong { display: block; overflow-wrap: anywhere; }
+.admins-picker-meta { display: block; color: var(--muted); font: .76rem/1.45 var(--data); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.admins-picker-action { flex: none; }
+.admins-manual { border-top: 1px solid var(--rule); padding-top: 1rem; display: grid; gap: .85rem; }
+.admins-manual-fields { display: grid; grid-template-columns: minmax(12rem, 1.35fr) minmax(10rem, 1fr) auto; gap: .75rem 1rem; align-items: end; }
+.admins-manual-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+@media (max-width: 58rem) {
+  .admins-pickers { grid-template-columns: minmax(0, 1fr); }
+  .admins-manual-fields { grid-template-columns: minmax(0, 1fr); }
+}
 .rank-scroll { overflow: auto; scrollbar-color: var(--edge) var(--inset); border-block: 1px solid var(--edge); }
 .rank-hint { display: none; color: var(--muted); font-size: .82rem; margin-bottom: .45rem; }
 #dropped { margin-bottom: .75rem; }
@@ -454,6 +504,10 @@ tbody td:nth-child(3) { color: var(--amber-light); font-weight: 600; }
   .map-title { font-size: 2.9rem; }
   .rank-hint { display: block; }
   .workshop-top { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+  .admins-summary { flex-direction: column; }
+  .admins-role-bar { flex-direction: column; align-items: stretch; }
+  .admins-role-controls { justify-content: flex-start; }
+  .admins-section :is(input, select) { font-size: 1rem; }
 }
 @media (max-width: 37rem) {
   .server-grid { display: block; }
@@ -466,5 +520,8 @@ tbody td:nth-child(3) { color: var(--amber-light); font-weight: 600; }
   .ledger-field, .ledger-search { flex: 1 1 100%; }
   .ledger-field input, .ledger-field select { flex: 1; min-width: 0; }
   .ledger-toolbar .annotation { width: 100%; margin-left: 0; }
+  .admins-row { grid-template-columns: minmax(0, 1fr); gap: .45rem; padding: .75rem 0; }
+  .admins-row-actions { justify-content: flex-start; }
+  .admins-picker-item { grid-template-columns: minmax(0, 1fr); gap: .45rem; padding: .75rem 0; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }

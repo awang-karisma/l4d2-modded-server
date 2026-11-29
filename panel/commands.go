@@ -47,6 +47,8 @@ type PlayerInfo struct {
 	Alive    bool   `json:"alive"`
 	Health   int    `json:"health"`
 	Bot      bool   `json:"bot"`
+	SteamID  string `json:"steam_id,omitempty"`
+	Steam2   string `json:"steam2,omitempty"`
 }
 
 type pendingCmdRequest struct {
@@ -205,6 +207,14 @@ func (b *commandsBridge) receive(line string) {
 				teamName = "Infected"
 			}
 
+			var steamID, steam2 string
+			if len(fields) >= 10 && fields[9] != "-" {
+				if s2, s64, ok := parseSteamIdentity(fields[9]); ok {
+					steam2 = s2
+					steamID = s64
+				}
+			}
+
 			p := PlayerInfo{
 				UserID:   userid,
 				Name:     name,
@@ -213,6 +223,8 @@ func (b *commandsBridge) receive(line string) {
 				Alive:    aliveInt == 1,
 				Health:   health,
 				Bot:      isBotInt == 1,
+				SteamID:  steamID,
+				Steam2:   steam2,
 			}
 			b.mu.Lock()
 			req.items = append(req.items, p)
@@ -278,6 +290,10 @@ func (b *commandsBridge) fetchCommands(child *gameProcess) ([]CommandInfo, error
 }
 
 func (b *commandsBridge) fetchPlayers(child *gameProcess) ([]PlayerInfo, error) {
+	return b.fetchPlayersTimeout(child, 0)
+}
+
+func (b *commandsBridge) fetchPlayersTimeout(child *gameProcess, timeout time.Duration) ([]PlayerInfo, error) {
 	if child == nil {
 		return nil, errNotRunning
 	}
@@ -302,7 +318,11 @@ func (b *commandsBridge) fetchPlayers(child *gameProcess) ([]PlayerInfo, error) 
 		return nil, err
 	}
 
-	timeout := b.timeout
+	if timeout <= 0 {
+		b.mu.Lock()
+		timeout = b.timeout
+		b.mu.Unlock()
+	}
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
@@ -369,6 +389,10 @@ func (s *supervisor) getCommands(forceRefresh bool) (bool, []CommandInfo, error)
 }
 
 func (s *supervisor) getPlayers() ([]PlayerInfo, error) {
+	return s.getPlayersTimeout(0)
+}
+
+func (s *supervisor) getPlayersTimeout(timeout time.Duration) ([]PlayerInfo, error) {
 	s.mu.Lock()
 	child := s.child
 	state := s.state
@@ -382,7 +406,7 @@ func (s *supervisor) getPlayers() ([]PlayerInfo, error) {
 		child.commands = newCommandsBridge()
 	}
 
-	return child.commands.fetchPlayers(child)
+	return child.commands.fetchPlayersTimeout(child, timeout)
 }
 
 func floatPtr(v float64) *float64 { return &v }

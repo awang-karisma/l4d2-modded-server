@@ -89,6 +89,7 @@ func (p *panel) handler(password string) http.Handler {
 	mux.HandleFunc("/api/commands/refresh", p.mutation(p.commandsRefresh))
 	mux.HandleFunc("/api/commands/execute", p.mutation(p.commandsExecute))
 	mux.HandleFunc("/api/players", readOnly(p.playersList))
+	mux.HandleFunc("/api/admins", p.readWrite(p.adminsStatus, p.adminsMutate))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, 404, "API endpoint not found") })
 	files := http.FileServerFS(assets)
 	mux.Handle("/", files)

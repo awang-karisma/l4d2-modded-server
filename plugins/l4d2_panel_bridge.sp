@@ -11,7 +11,7 @@ public Plugin myinfo =
 	name = "L4D2 Panel Bridge",
 	author = "karisma.id",
 	description = "Bridges Left 4 Dead 2 gameplay statistics, runtime configuration, dynamic command discovery, and player state to the panel supervisor",
-	version = "1.2.0",
+	version = "1.2.1",
 	url = "https://karisma.id"
 };
 
@@ -263,7 +263,30 @@ public Action Command_PanelPlayers(int args)
 		char hexName[MAX_NAME_LENGTH * 2 + 1];
 		HexEncodeUtf8Name(name, hexName, sizeof(hexName));
 
-		PrintToServer("[L4D2PLY/1] %s item %d %d %d %d %d %s", nonce, userid, team, alive ? 1 : 0, health, isBot ? 1 : 0, hexName);
+		char steam64[32];
+		strcopy(steam64, sizeof(steam64), "-");
+		if (!isBot && IsClientAuthorized(i))
+		{
+			char auth[32];
+			if (GetClientAuthId(i, AuthId_SteamID64, auth, sizeof(auth), true) && strlen(auth) == 17 && auth[0] == '7')
+			{
+				bool digits = true;
+				for (int j = 0; j < 17; j++)
+				{
+					if (auth[j] < '0' || auth[j] > '9')
+					{
+						digits = false;
+						break;
+					}
+				}
+				if (digits)
+				{
+					strcopy(steam64, sizeof(steam64), auth);
+				}
+			}
+		}
+
+		PrintToServer("[L4D2PLY/1] %s item %d %d %d %d %d %s %s", nonce, userid, team, alive ? 1 : 0, health, isBot ? 1 : 0, hexName, steam64);
 		count++;
 	}
 

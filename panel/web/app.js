@@ -38,6 +38,11 @@ let configDraft = null;
 let configSaved = {};
 let configEdited = new Set();
 const configNames = ['hostname', 'sv_region', 'sv_steamgroup', 'sv_steamgroup_exclusive', 'z_difficulty', 'sv_gametypes', 'sv_consistency', 'sv_allow_lobby_connect_only', 'sv_cheats', 'sv_alltalk', 'sv_voiceenable', 'sv_logbans', 'sv_logecho', 'sv_logfile', 'sv_log_onefile'];
+let adminsBusy = false;
+let adminsEditingSteam2 = null;
+let adminsHistoryFilter = '';
+const ADMIN_PRESETS = new Set(['99:z', '50:abcdefghijkmn', '20:bcdfgjk']);
+const adminLastSeenFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 function node(tag, value, className) {
   const el = document.createElement(tag);
@@ -122,6 +127,9 @@ function showView() {
     if (!data.logs) load('logs');
     else renderLogs();
     if (view === 'commands') loadCommands();
+  } else if (view === 'config') {
+    load('config');
+    load('admins');
   } else {
     load(view);
   }
@@ -170,7 +178,14 @@ function updateButtons() {
   byId('console-submit').disabled = commandExecuting;
   byId('server-console-submit').disabled = commandExecuting;
   for (const chip of document.querySelectorAll('.chip')) chip.disabled = commandExecuting;
-  for (const el of document.querySelectorAll('[data-refresh]')) el.disabled = inflight.has(el.dataset.refresh) || (el.dataset.refresh === 'config' && configBusy);
+  const adminsMutating = adminsBusy || inflight.has('admins');
+  for (const el of byId('admins-section').querySelectorAll('button[data-admin-action], #admin-submit, #admin-cancel')) {
+    el.disabled = adminsMutating || el.dataset.adminUnauthorized === 'true';
+  }
+  for (const el of document.querySelectorAll('[data-refresh]')) {
+    const target = el.dataset.refresh;
+    el.disabled = inflight.has(target) || (target === 'config' && configBusy) || (target === 'admins' && adminsBusy);
+  }
 }
 
 function renderStatus() {
@@ -699,7 +714,274 @@ async function configAction(action) {
   }
 }
 
-const render = { status: renderStatus, logs: renderLogs, commands: renderCommands, maps: renderMaps, mods: renderMods, rankings: renderRankings, workshop: renderWorkshop, config: renderConfig };
+function adminSourceInfo(source) {
+  const key = String(source || '').toLowerCase();
+  if (key === 'panel') return { label: 'Panel', tone: 'panel' };
+  if (key === 'env' || key === 'sm_admins') return { label: 'SM_ADMINS', tone: 'env' };
+  if (key === 'file' || key === 'admins_simple.ini') return { label: 'admins_simple.ini', tone: 'file' };
+  return { label: source || 'External', tone: 'env' };
+}
+
+function adminLookupMap(admins) {
+  const map = new Map();
+  for (const admin of admins) {
+    for (const raw of [admin.steam2, admin.steam_id]) {
+      const key = String(raw || '').trim().toUpperCase();
+      if (!key) continue;
+      const prev = map.get(key);
+      if (!prev || (prev.editable && !admin.editable)) map.set(key, admin);
+    }
+  }
+  return map;
+}
+
+function findMatchingAdmin(lookup, player) {
+  for (const raw of [player.steam2, player.steam_id]) {
+    const key = String(raw || '').trim().toUpperCase();
+    if (key && lookup.has(key)) return lookup.get(key);
+  }
+  return null;
+}
+
+function formatAdminLastSeen(ts) {
+  if (!ts || ts <= 0) return '';
+  const ms = ts > 1e12 ? ts : ts * 1000;
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? '' : adminLastSeenFormat.format(date);
+}
+
+function syncAdminPresetFromFlags() {
+  const flags = byId('admin-flags').value.trim();
+  byId('admin-role-preset').value = ADMIN_PRESETS.has(flags) ? flags : 'custom';
+}
+
+function resetAdminForm(resetFlags = false) {
+  adminsEditingSteam2 = null;
+  byId('admin-identity').value = '';
+  byId('admin-name').value = '';
+  if (resetFlags) {
+    byId('admin-flags').value = '99:z';
+    syncAdminPresetFromFlags();
+  }
+  byId('admin-cancel').hidden = true;
+  text('admin-submit', 'Save admin');
+  text('admins-form-mode', '');
+}
+
+function startAdminEdit(admin) {
+  const identity = admin.steam2 || admin.steam_id || '';
+  adminsEditingSteam2 = identity;
+  byId('admin-identity').value = identity;
+  byId('admin-name').value = admin.name || '';
+  byId('admin-flags').value = admin.flags || '99:z';
+  syncAdminPresetFromFlags();
+  byId('admin-cancel').hidden = false;
+  text('admin-submit', 'Update admin');
+  text('admins-form-mode', `Editing ${admin.name || identity}`);
+  byId('admin-flags').focus();
+}
+
+function renderAdminPickerAction(identity, label, matched) {
+  const wrap = node('div', undefined, 'admins-picker-action');
+  if (!identity) {
+    const btn = node('button', 'Authorizing SteamID\u2026');
+    btn.type = 'button';
+    btn.disabled = true;
+    btn.dataset.adminUnauthorized = 'true';
+    wrap.append(btn);
+    return wrap;
+  }
+  if (matched && !matched.editable) {
+    const badge = node('span', `Set via ${adminSourceInfo(matched.source).label}`, 'admins-badge admins-badge-source');
+    badge.dataset.source = adminSourceInfo(matched.source).tone;
+    wrap.append(badge);
+    return wrap;
+  }
+  const btn = node('button', matched ? 'Update' : 'Assign');
+  btn.type = 'button';
+  btn.dataset.adminAction = 'assign';
+  btn.dataset.steam2 = identity;
+  if (label) btn.dataset.adminLabel = label;
+  wrap.append(btn);
+  return wrap;
+}
+
+function renderAdmins() {
+  const list = byId('admins-list');
+  const onlineList = byId('admins-online-list');
+  const historyList = byId('admins-history-list');
+  if (errors.admins && !data.admins) {
+    message('admins-message', `SourceMod admins unavailable: ${errors.admins} Refresh to retry.`, 'error');
+    list.hidden = true;
+    list.replaceChildren();
+    byId('admins-override').hidden = true;
+    text('admins-count', '');
+    text('admins-online-count', '');
+    text('admins-history-count', '');
+    message('admins-online-empty', 'Online players unavailable until admin data loads.');
+    onlineList.hidden = true;
+    onlineList.replaceChildren();
+    message('admins-history-empty', 'Connected user history unavailable until admin data loads.');
+    historyList.hidden = true;
+    historyList.replaceChildren();
+    return;
+  }
+  const result = data.admins;
+  if (!result) return;
+
+  byId('admins-override').hidden = !result.has_template_override;
+  const admins = result.admins || [];
+  const lookup = adminLookupMap(admins);
+  text('admins-count', `${admins.length} ${admins.length === 1 ? 'entry' : 'entries'}`);
+
+  if (!admins.length) {
+    message('admins-message', 'No SourceMod admins configured yet.');
+    list.hidden = true;
+    list.replaceChildren();
+  } else {
+    message('admins-message', '');
+    list.hidden = false;
+    const fragment = document.createDocumentFragment();
+    for (const admin of admins) {
+      const li = node('li', undefined, 'admins-row');
+      const main = node('div', undefined, 'admins-row-main');
+      const primary = admin.name || admin.steam2 || admin.steam_id || 'Unknown';
+      main.append(node('strong', primary));
+      if (admin.name && (admin.steam2 || admin.steam_id)) {
+        main.append(node('small', admin.steam2 || admin.steam_id, 'admins-steam'));
+      } else if (!admin.name && admin.steam_id && admin.steam2) {
+        main.append(node('small', admin.steam_id, 'admins-steam'));
+      }
+
+      const badges = node('div', undefined, 'admins-row-badges');
+      badges.append(node('span', admin.flags || '\u2014', 'admins-badge admins-badge-flags'));
+      const src = adminSourceInfo(admin.source);
+      const srcBadge = node('span', src.label, 'admins-badge admins-badge-source');
+      srcBadge.dataset.source = src.tone;
+      badges.append(srcBadge);
+
+      const actions = node('div', undefined, 'admins-row-actions');
+      const identity = admin.steam2 || admin.steam_id || '';
+      if (admin.editable && identity) {
+        const editBtn = node('button', 'Edit');
+        editBtn.type = 'button';
+        editBtn.dataset.adminAction = 'edit';
+        editBtn.dataset.steam2 = identity;
+        const removeBtn = node('button', 'Remove', 'admins-remove');
+        removeBtn.type = 'button';
+        removeBtn.dataset.adminAction = 'remove';
+        removeBtn.dataset.steam2 = identity;
+        if (admin.name) removeBtn.dataset.adminLabel = admin.name;
+        actions.append(editBtn, removeBtn);
+      } else {
+        actions.append(node('span', 'Read-only', 'annotation'));
+      }
+
+      li.append(main, badges, actions);
+      fragment.append(li);
+    }
+    list.replaceChildren(fragment);
+  }
+
+  const online = result.online || [];
+  text('admins-online-count', result.server_running && result.players_available ? `${online.length} online` : '');
+  if (!result.server_running) {
+    message('admins-online-empty', 'Start the server to pick from online players.');
+    onlineList.hidden = true;
+    onlineList.replaceChildren();
+  } else if (!result.players_available) {
+    message('admins-online-empty', 'Player list unavailable until SourceMod bridge is ready.');
+    onlineList.hidden = true;
+    onlineList.replaceChildren();
+  } else if (!online.length) {
+    message('admins-online-empty', 'No human players currently online.');
+    onlineList.hidden = true;
+    onlineList.replaceChildren();
+  } else {
+    message('admins-online-empty', '');
+    onlineList.hidden = false;
+    const fragment = document.createDocumentFragment();
+    for (const player of online) {
+      const li = node('li', undefined, 'admins-picker-item');
+      const info = node('div', undefined, 'admins-picker-info');
+      info.append(node('strong', player.name || player.steam2 || 'Unknown player'));
+      const matched = findMatchingAdmin(lookup, player);
+      const metaParts = [];
+      if (player.team_name) metaParts.push(player.team_name);
+      metaParts.push(player.steam2 || 'Authorizing SteamID\u2026');
+      if (matched && matched.editable) metaParts.push(`Panel (${matched.flags})`);
+      info.append(node('span', metaParts.join(' \u00b7 '), 'admins-picker-meta'));
+      li.append(info, renderAdminPickerAction(player.steam2 || '', player.name || '', matched));
+      fragment.append(li);
+    }
+    onlineList.replaceChildren(fragment);
+  }
+
+  const history = result.history || [];
+  const query = adminsHistoryFilter.trim().toLowerCase();
+  const filtered = query
+    ? history.filter(entry => `${entry.name || ''} ${entry.steam2 || ''} ${entry.steam_id || ''}`.toLowerCase().includes(query))
+    : history;
+  text('admins-history-count', query ? `${filtered.length} of ${history.length}` : `${history.length} ${history.length === 1 ? 'player' : 'players'}`);
+  if (!history.length) {
+    message('admins-history-empty', 'No connected player history recorded yet.');
+    historyList.hidden = true;
+    historyList.replaceChildren();
+  } else if (!filtered.length) {
+    message('admins-history-empty', 'No players match your filter.');
+    historyList.hidden = true;
+    historyList.replaceChildren();
+  } else {
+    message('admins-history-empty', '');
+    historyList.hidden = false;
+    const fragment = document.createDocumentFragment();
+    for (const entry of filtered) {
+      const li = node('li', undefined, 'admins-picker-item');
+      const info = node('div', undefined, 'admins-picker-info');
+      const identity = entry.steam2 || entry.steam_id || '';
+      info.append(node('strong', entry.name || identity || 'Unknown player'));
+      const matched = findMatchingAdmin(lookup, entry);
+      const metaParts = [];
+      if (identity) metaParts.push(identity);
+      metaParts.push(`${number.format(entry.points || 0)} pts`);
+      const seen = formatAdminLastSeen(entry.last_seen);
+      if (seen) metaParts.push(seen);
+      if (matched && matched.editable) metaParts.push(`Panel (${matched.flags})`);
+      info.append(node('span', metaParts.join(' \u00b7 '), 'admins-picker-meta'));
+      li.append(info, renderAdminPickerAction(identity, entry.name || '', matched));
+      fragment.append(li);
+    }
+    historyList.replaceChildren(fragment);
+  }
+}
+
+async function mutateAdmin(payload, waitingText, fallbackSuccessText, { clearManual = false } = {}) {
+  if (adminsBusy) return;
+  adminsBusy = true;
+  updateButtons();
+  message('admins-feedback', waitingText, 'wait');
+  try {
+    const result = await api('admins', payload);
+    if (result && Array.isArray(result.admins)) {
+      data.admins = result;
+      delete errors.admins;
+    } else {
+      await refresh('admins');
+    }
+    if (clearManual || (adminsEditingSteam2 && adminsEditingSteam2.toUpperCase() === String(payload.identity || '').trim().toUpperCase())) {
+      resetAdminForm(false);
+    }
+    renderAdmins();
+    message('admins-feedback', result?.message || fallbackSuccessText);
+  } catch (error) {
+    message('admins-feedback', errorText(error), 'error');
+  } finally {
+    adminsBusy = false;
+    updateButtons();
+  }
+}
+
+const render = { status: renderStatus, logs: renderLogs, commands: renderCommands, maps: renderMaps, mods: renderMods, rankings: renderRankings, workshop: renderWorkshop, config: renderConfig, admins: renderAdmins };
 
 async function perform(endpoint, body, feedback, waiting, success, refreshEndpoints = []) {
   if (busy) return;
@@ -737,6 +1019,7 @@ document.addEventListener('click', event => {
   if (!button) return;
   const { action, refresh: endpoint, name, kind, enabled } = button.dataset;
   if (endpoint === 'commands') refreshCommands();
+  else if (endpoint === 'config') { load('config'); load('admins'); }
   else if (endpoint) load(endpoint);
   else if (action) serverAction(action, 'server');
   else if (button.id === 'apply-restart') serverAction('restart', 'mods');
@@ -755,6 +1038,66 @@ byId('config-form').addEventListener('input', event => {
 });
 byId('config-push').addEventListener('click', () => configAction('push'));
 byId('config-pull').addEventListener('click', () => configAction('pull'));
+byId('admins-section').addEventListener('click', event => {
+  const button = event.target.closest('button[data-admin-action]');
+  if (!button || button.disabled) return;
+  const { adminAction, steam2, adminLabel } = button.dataset;
+  if (adminAction === 'edit') {
+    const admin = (data.admins?.admins || []).find(entry => (entry.steam2 || entry.steam_id || '') === steam2);
+    if (admin) startAdminEdit(admin);
+  } else if (adminAction === 'remove') {
+    mutateAdmin({ action: 'remove', identity: steam2 }, `Removing ${adminLabel || steam2}\u2026`, 'Admin removed.');
+  } else if (adminAction === 'assign') {
+    const flags = byId('admin-flags').value.trim();
+    if (!flags) {
+      message('admins-feedback', 'Enter SourceMod flags (for example 99:z).', 'error');
+      byId('admin-flags').focus();
+      return;
+    }
+    mutateAdmin(
+      { action: 'upsert', identity: steam2, name: adminLabel || '', flags },
+      `Saving ${adminLabel || steam2}\u2026`,
+      'Admin saved.'
+    );
+  }
+});
+byId('admin-role-preset').addEventListener('change', event => {
+  const value = event.target.value;
+  if (value !== 'custom') byId('admin-flags').value = value;
+  else byId('admin-flags').focus();
+});
+byId('admin-flags').addEventListener('input', syncAdminPresetFromFlags);
+byId('admins-history-filter').addEventListener('input', event => {
+  adminsHistoryFilter = event.target.value;
+  renderAdmins();
+  updateButtons();
+});
+byId('admin-cancel').addEventListener('click', () => {
+  resetAdminForm(true);
+  message('admins-feedback', '');
+});
+byId('admins-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const identity = byId('admin-identity').value.trim();
+  const name = byId('admin-name').value.trim();
+  const flags = byId('admin-flags').value.trim();
+  if (!identity) {
+    message('admins-feedback', 'Enter a Steam2, Steam3, or SteamID64 identity.', 'error');
+    byId('admin-identity').focus();
+    return;
+  }
+  if (!flags) {
+    message('admins-feedback', 'Enter SourceMod flags (for example 99:z).', 'error');
+    byId('admin-flags').focus();
+    return;
+  }
+  mutateAdmin(
+    { action: 'upsert', identity, name, flags },
+    `Saving ${name || identity}\u2026`,
+    'Admin saved.',
+    { clearManual: true }
+  );
+});
 byId('workshop-form').addEventListener('submit', submitWorkshop);
 byId('map-filter').addEventListener('input', () => {
   renderMaps();

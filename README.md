@@ -140,6 +140,11 @@ or via `SM_ADMINS` in `.env` (comma- or space-separated, granted `99:z` root acc
 SM_ADMINS=STEAM_1:0:12345678,[U:1:24691356]
 ```
 
+You can also manage admins directly in the dashboard under **Config** → **SourceMod admins**:
+- **Assigning admins:** Pick from currently online human players, search connected user history (`/data/rankings.db`), or enter a SteamID manually (`STEAM_1:Y:Z`, `STEAM_0:Y:Z`, `[U:1:Z]`, or SteamID64). All formats are normalized to canonical `STEAM_1:Y:Z` because SourceMod's `admins_simple.ini` treats raw numeric SteamID64s as display names rather than Steam identities.
+- **Precedence:** Manual entries in `config/admins_simple.ini` (and other non-managed file entries) take top priority and appear read-only. Panel-managed admins (persisted in SQLite `/data/rankings.db`) override matching `SM_ADMINS` defaults. `SM_ADMINS` env entries (`99:z`) appear read-only unless overridden by a panel entry.
+- **Live sync:** Saving or removing a panel admin updates `admins_simple.ini` immediately when `addons/sourcemod/configs` exists and runs `sm_reloadadmins` if the server is running; otherwise changes apply on the next server start.
+
 ## Checking `sm plugins list`, Console & RCON
 
 - **Why `docker attach` does not send console commands:** `l4d2-panel` (Go) runs as `PID 1` and directly executes `srcds_linux` (working directory `/server`) over pipes. Container `stdin` is not wired as an interactive TTY to `srcds_linux`.
@@ -160,7 +165,7 @@ The dashboard includes a self-contained SQLite leaderboard stored at `/data/rank
 - **SourceMod compilation:** During `docker build`, when `INSTALL_SOURCEMOD=true`, `l4d2_panel_bridge.sp` is compiled with SourceMod's bundled `spcomp64` (or `spcomp`) into `/server/left4dead2/addons/sourcemod/plugins/l4d2_panel_bridge.smx`.
 - **Transport:** The plugin performs no SQL, extensions, or network I/O; it emits `[L4D2STATS/1] <event> <steam64> <hex-utf8-name> <0|1>` lines via `PrintToServer`. The Go supervisor filters those lines out of the dashboard log view and writes batches asynchronously from a bounded `2048`-event queue (`dropped_events` is reported if the queue ever overflows).
 - **Tracked events & point rules:**
-  - `seen` (authorized non-bot player): upserts player record and latest UTF-8 display name (`0` pts)
+  - `seen` (authorized non-bot player): upserts player record, latest UTF-8 display name, and `last_seen` timestamp (`0` pts)
   - `common` (`infected_death` by an authenticated human survivor): `+1` pt (`+1` headshot bonus)
   - `special` (`player_death` for team 3 Special Infected / Tank, or `witch_killed`, by an authenticated human survivor): `+5` pts (`+1` headshot bonus on `player_death`)
   - `revive` (`revive_success` with `ledge_hang == 0`, by an authenticated human survivor): `+5` pts
@@ -169,6 +174,7 @@ The dashboard includes a self-contained SQLite leaderboard stored at `/data/rank
   - Only authenticated non-bot players with a valid SteamID64 are scored (bots and `ledge_hang` pull-ups are excluded).
   - `witch_killed` does not emit a headshot field in L4D2 game events, so headshot bonuses apply only to `infected_death` and `player_death`.
   - No per-weapon breakdown or RCON-based stat queries are implemented.
+- **Bridge metadata:** `l4d2_panel_bridge.sp` (`v1.2.1`) also includes SteamID64 on `sm_panel_players` for authorized human players.
 
 ## Pinning Versions
 

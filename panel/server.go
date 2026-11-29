@@ -314,7 +314,15 @@ func (s *supervisor) start() error {
 	s.initLogs()
 	s.initRCONPassword()
 	s.invalidateCommands()
-	if err := s.launch.prepare(&s.logs); err != nil {
+	var panelAdmins []panelAdmin
+	if s.stats != nil {
+		var err error
+		panelAdmins, err = listPanelAdmins(s.stats.db)
+		if err != nil {
+			return s.failStart(fmt.Errorf("load panel admins: %w", err))
+		}
+	}
+	if err := s.launch.prepareWithAdmins(&s.logs, panelAdmins); err != nil {
 		return s.failStart(fmt.Errorf("prepare game files: %w", err))
 	}
 	master, slave, masterFD, err := openConsolePTY()
@@ -460,6 +468,17 @@ func (s *supervisor) changeMap(name string) error {
 	}
 	s.invalidateCommands()
 	return s.child.write("changelevel " + name)
+}
+
+func (s *supervisor) reloadAdmins() bool {
+	s.mu.Lock()
+	child := s.child
+	running := child != nil && s.state == "running"
+	s.mu.Unlock()
+	if !running {
+		return false
+	}
+	return child.write("sm_reloadadmins") == nil
 }
 
 func (s *supervisor) status() (gameStatus, *gameProcess) {

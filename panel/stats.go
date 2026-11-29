@@ -120,16 +120,59 @@ func openStats(path string) (*statsStore, error) {
 		steam_id INTEGER PRIMARY KEY, name TEXT NOT NULL,
 		points INTEGER NOT NULL, common_kills INTEGER NOT NULL,
 		special_kills INTEGER NOT NULL, headshots INTEGER NOT NULL,
-		revives INTEGER NOT NULL, campaigns INTEGER NOT NULL
+		revives INTEGER NOT NULL, campaigns INTEGER NOT NULL,
+		last_seen INTEGER NOT NULL DEFAULT 0
 	);
-	CREATE INDEX IF NOT EXISTS players_rank ON players (points DESC, steam_id ASC);`)
+	CREATE INDEX IF NOT EXISTS players_rank ON players (points DESC, steam_id ASC);
+	CREATE TABLE IF NOT EXISTS sm_admins (
+		steam2 TEXT PRIMARY KEY,
+		steam_id TEXT NOT NULL DEFAULT '',
+		name TEXT NOT NULL DEFAULT '',
+		flags TEXT NOT NULL,
+		updated_at INTEGER NOT NULL
+	);`)
 	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	hasLastSeen, err := tableHasColumn(db, "players", "last_seen")
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	if !hasLastSeen {
+		if _, err := db.Exec(`ALTER TABLE players ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0`); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS players_history ON players (last_seen DESC, points DESC, steam_id ASC);`); err != nil {
 		db.Close()
 		return nil, err
 	}
 	store := &statsStore{db: db, queue: make(chan statEvent, queueSize), done: make(chan struct{})}
 	go store.writeLoop()
 	return store, nil
+}
+
+func tableHasColumn(db *sql.DB, table, column string) (bool, error) {
+	rows, err := db.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, colType string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func (s *statsStore) offer(line string) {
@@ -189,9 +232,10 @@ func (s *statsStore) writeBatch(batch []statEvent) error {
 		return err
 	}
 	defer tx.Rollback()
+	now := time.Now().Unix()
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO players
-		(steam_id, name, points, common_kills, special_kills, headshots, revives, campaigns)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		(steam_id, name, points, common_kills, special_kills, headshots, revives, campaigns, last_seen)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(steam_id) DO UPDATE SET
 		name = coalesce(nullif(excluded.name, ''), players.name),
 		points = players.points + excluded.points,
@@ -199,12 +243,13 @@ func (s *statsStore) writeBatch(batch []statEvent) error {
 		special_kills = players.special_kills + excluded.special_kills,
 		headshots = players.headshots + excluded.headshots,
 		revives = players.revives + excluded.revives,
-		campaigns = players.campaigns + excluded.campaigns`)
+		campaigns = players.campaigns + excluded.campaigns,
+		last_seen = max(players.last_seen, excluded.last_seen)`)
 	if err != nil {
 		return err
 	}
 	for _, event := range batch {
-		if _, err := stmt.ExecContext(ctx, event.id, event.name, event.points, event.common, event.special, event.headshot, event.revive, event.finale); err != nil {
+		if _, err := stmt.ExecContext(ctx, event.id, event.name, event.points, event.common, event.special, event.headshot, event.revive, event.finale, now); err != nil {
 			return err
 		}
 	}
@@ -245,6 +290,36 @@ func (s *statsStore) rankings(ctx context.Context) ([]rankedPlayer, error) {
 		p := rankedPlayer{Rank: len(players) + 1}
 		if err := rows.Scan(&p.SteamID, &p.Name, &p.Points, &p.Common, &p.Special, &p.Headshots, &p.Revives, &p.Campaigns); err != nil {
 			return nil, err
+		}
+		players = append(players, p)
+	}
+	return players, rows.Err()
+}
+
+type historyPlayer struct {
+	SteamID  string `json:"steam_id"`
+	Steam2   string `json:"steam2"`
+	Name     string `json:"name"`
+	Points   int64  `json:"points"`
+	LastSeen int64  `json:"last_seen"`
+}
+
+func (s *statsStore) playerHistory(ctx context.Context) ([]historyPlayer, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT steam_id, name, points, last_seen FROM players
+		ORDER BY last_seen DESC, points DESC, steam_id ASC LIMIT 200`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	players := make([]historyPlayer, 0, 64)
+	for rows.Next() {
+		var p historyPlayer
+		if err := rows.Scan(&p.SteamID, &p.Name, &p.Points, &p.LastSeen); err != nil {
+			return nil, err
+		}
+		if s2, s64, ok := parseSteamIdentity(p.SteamID); ok {
+			p.SteamID = s64
+			p.Steam2 = s2
 		}
 		players = append(players, p)
 	}

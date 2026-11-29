@@ -274,6 +274,92 @@
               </div>
             </div>
           </form>
+          <section class="admins-section" id="admins-section" aria-labelledby="title-admins">
+            <div class="admins-summary">
+              <div>
+                <h2 id="title-admins">SourceMod admins</h2>
+                <p>Assign panel-managed admins from online players, connected user history, or SteamID entry. Changes save immediately and reload live admins when the bridge is ready.</p>
+              </div>
+              <button type="button" data-refresh="admins">Refresh</button>
+            </div>
+            <p class="feedback" id="admins-feedback" role="status"></p>
+            <p class="notice admins-override" id="admins-override" hidden>config/admins_simple.ini is present and overrides matching SteamIDs.</p>
+
+            <div class="admins-configured">
+              <div class="admins-subhead">
+                <h3>Configured admins</h3>
+                <span class="annotation" id="admins-count"></span>
+              </div>
+              <p class="empty" id="admins-message" role="status">Loading admins&hellip;</p>
+              <ul class="admins-list" id="admins-list" hidden></ul>
+            </div>
+
+            <div class="admins-assign">
+              <div class="admins-role-bar">
+                <h3>Assign admin</h3>
+                <div class="admins-role-controls">
+                  <div class="admins-field">
+                    <label for="admin-role-preset">Role preset</label>
+                    <select id="admin-role-preset">
+                      <option value="99:z" selected>Root admin (99:z)</option>
+                      <option value="50:abcdefghijkmn">Full admin (50:abcdefghijkmn)</option>
+                      <option value="20:bcdfgjk">Moderator (20:bcdfgjk)</option>
+                      <option value="custom">Custom flags</option>
+                    </select>
+                  </div>
+                  <div class="admins-field">
+                    <label for="admin-flags">Flags</label>
+                    <input id="admin-flags" type="text" value="99:z" autocomplete="off" spellcheck="false" placeholder="99:z">
+                  </div>
+                </div>
+              </div>
+
+              <div class="admins-pickers">
+                <div class="admins-picker">
+                  <div class="admins-subhead">
+                    <h4>Online players</h4>
+                    <span class="annotation" id="admins-online-count"></span>
+                  </div>
+                  <p class="empty" id="admins-online-empty" hidden></p>
+                  <ul class="admins-picker-list" id="admins-online-list" hidden></ul>
+                </div>
+
+                <div class="admins-picker">
+                  <div class="admins-subhead">
+                    <h4>Connected user history</h4>
+                    <span class="annotation" id="admins-history-count"></span>
+                  </div>
+                  <div class="admins-filter">
+                    <label class="visually-hidden" for="admins-history-filter">Filter connected user history</label>
+                    <input id="admins-history-filter" type="search" placeholder="Filter by name or SteamID" autocomplete="off" spellcheck="false">
+                  </div>
+                  <p class="empty" id="admins-history-empty" hidden></p>
+                  <ul class="admins-picker-list" id="admins-history-list" hidden></ul>
+                </div>
+              </div>
+
+              <form class="admins-manual" id="admins-form" novalidate>
+                <div class="admins-subhead">
+                  <h4>Manual SteamID entry</h4>
+                  <span class="annotation" id="admins-form-mode"></span>
+                </div>
+                <div class="admins-manual-fields">
+                  <div class="admins-field">
+                    <label for="admin-identity">SteamID</label>
+                    <input id="admin-identity" type="text" placeholder="STEAM_1:0:12345, [U:1:24690], or 7656119..." autocomplete="off" spellcheck="false">
+                  </div>
+                  <div class="admins-field">
+                    <label for="admin-name">Name label (optional)</label>
+                    <input id="admin-name" type="text" placeholder="Display label" autocomplete="off">
+                  </div>
+                  <div class="admins-manual-actions">
+                    <button type="submit" id="admin-submit" class="primary">Save admin</button>
+                    <button type="button" id="admin-cancel" hidden>Cancel edit</button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </section>
         </section>
         <noscript><p class="notice">Enable JavaScript to read live data and control the game server.</p></noscript>
       </main>

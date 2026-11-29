@@ -151,9 +151,29 @@ func replaceGameFile(root *os.Root, name string, mode fs.FileMode, content io.Re
 // Don't let an environment value terminate a quoted Source or SourceMod field.
 var cvarSanitizer = strings.NewReplacer("\r", "", "\n", "", "\x00", "", `"`, "'", `\`, "/")
 
-const adminMarker = " // l4d2-panel: generated from SM_ADMINS"
+const (
+	adminMarker      = " // l4d2-panel: generated from SM_ADMINS"
+	panelAdminMarker = " // l4d2-panel: managed admin"
+)
 
-func syncAdmins(config, game *os.Root, configDir string) error {
+func markAdminSeen(seen map[string]bool, id string) {
+	seen[id] = true
+	if s2, _, ok := parseSteamIdentity(id); ok {
+		seen[s2] = true
+	}
+}
+
+func isAdminSeen(seen map[string]bool, id string) bool {
+	if seen[id] {
+		return true
+	}
+	if s2, _, ok := parseSteamIdentity(id); ok && seen[s2] {
+		return true
+	}
+	return false
+}
+
+func syncAdmins(config, game *os.Root, configDir string, panelAdmins ...panelAdmin) error {
 	if exists, err := optionalDir(game, configDir); err != nil || !exists {
 		return err
 	}
@@ -189,29 +209,41 @@ func syncAdmins(config, game *os.Root, configDir string) error {
 		if clean != "" && !strings.HasPrefix(clean, "//") {
 			if head, ok := strings.CutPrefix(clean, `"`); ok {
 				if id, _, found := strings.Cut(head, `"`); found {
-					if !template && strings.HasSuffix(clean, `"99:z"`+adminMarker) {
+					if !template && (strings.HasSuffix(clean, adminMarker) || strings.HasSuffix(clean, panelAdminMarker)) {
 						continue
 					}
-					seen[id] = true
+					markAdminSeen(seen, id)
 				}
 			} else {
 				key, _, _ := strings.Cut(clean, "\t")
 				key, _, _ = strings.Cut(key, " ")
-				seen[key] = true
+				markAdminSeen(seen, key)
 			}
 		}
 		result.WriteString(line)
 	}
+	for _, adm := range panelAdmins {
+		s2, _, ok := parseSteamIdentity(adm.Steam2)
+		flags, fOK := validAdminFlags(adm.Flags)
+		if !ok || !fOK || isAdminSeen(seen, s2) {
+			continue
+		}
+		if s := result.String(); len(s) > 0 && s[len(s)-1] != '\n' {
+			result.WriteByte('\n')
+		}
+		fmt.Fprintf(&result, `"%s" "%s"%s`+"\n", s2, flags, panelAdminMarker)
+		markAdminSeen(seen, s2)
+	}
 	for _, raw := range strings.FieldsFunc(os.Getenv("SM_ADMINS"), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
 		id := cvarSanitizer.Replace(raw)
-		if id == "" || seen[id] {
+		if id == "" || isAdminSeen(seen, id) {
 			continue
 		}
 		if s := result.String(); len(s) > 0 && s[len(s)-1] != '\n' {
 			result.WriteByte('\n')
 		}
 		fmt.Fprintf(&result, `"%s" "99:z"%s`+"\n", id, adminMarker)
-		seen[id] = true
+		markAdminSeen(seen, id)
 	}
 	if !template && result.String() == original {
 		return nil
