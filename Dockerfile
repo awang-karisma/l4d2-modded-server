@@ -1,11 +1,21 @@
 ARG L4D2_TAG=latest
 
+FROM node:22-bookworm AS frontend-builder
+
+WORKDIR /src/panel/frontend
+RUN corepack enable && corepack prepare pnpm@12.23.0 --activate
+COPY panel/frontend/package.json panel/frontend/pnpm-lock.yaml panel/frontend/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY panel/frontend/ ./
+RUN pnpm build
+
 FROM golang:1.25-bookworm AS panel-builder
 
 WORKDIR /src/panel
 COPY panel/go.mod panel/go.sum ./
 RUN go mod download
 COPY panel/ ./
+COPY --from=frontend-builder /src/panel/web/dist ./web/dist
 RUN CGO_ENABLED=0 go build -o /out/l4d2-panel .
 
 FROM sourceservers/left4dead2:${L4D2_TAG}

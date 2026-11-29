@@ -304,6 +304,43 @@ html:has(#view-commands:not([hidden])) { scroll-padding-top: min(35vh, 15rem); }
   .config-row { grid-template-columns: minmax(0, 1fr); gap: .3rem; padding: .8rem 0; }
   .config-live::before { content: 'Live: '; }
 }
+.public-settings { margin: 2rem 0 2.5rem; }
+.public-settings .admins-summary { padding-top: 1rem; }
+.public-settings-toggle { display: flex; align-items: start; gap: .75rem; padding: .85rem 0; border-bottom: 1px solid var(--rule); cursor: pointer; }
+.public-settings-toggle input { flex: none; width: 1.1rem; height: 1.1rem; margin: .15rem 0 0; accent-color: var(--green); }
+.public-settings-toggle span, .public-settings-toggle strong, .public-settings-toggle small { display: block; }
+.public-settings-toggle strong { font-weight: 650; }
+.public-settings-toggle small, .public-settings-field small { display: block; color: var(--muted); font-size: .82rem; line-height: 1.45; }
+.public-settings-toggle small { margin-top: .2rem; max-width: 68ch; }
+.public-settings-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 1.25rem; padding: 1rem 0; }
+.public-settings-field { display: grid; align-content: start; gap: .35rem; min-width: 0; }
+.public-settings-field label { color: var(--muted); font-size: .83rem; font-weight: 600; }
+.public-settings-field :is(input, select) { width: 100%; min-width: 0; min-height: 2.6rem; padding: .5rem .65rem; border: 1px solid var(--edge); background: var(--inset); color: var(--text); caret-color: var(--amber); font: .9rem var(--body); }
+.public-settings-field :is(input, select):focus-visible, .public-settings-toggle input:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.public-settings-field :is(input, select):disabled { opacity: .65; cursor: not-allowed; }
+.public-settings-field select option { background: var(--inset); color: var(--text); }
+.public-motd-notes { display: grid; gap: .75rem; margin-bottom: 1rem; }
+.public-motd-alert, .public-motd-guidance { padding: .75rem .9rem; border: 1px solid var(--rule); background: var(--panel); }
+.public-motd-alert > strong, .public-motd-guidance > strong { display: block; font-size: .88rem; margin-bottom: .25rem; }
+.public-motd-alert p, .public-motd-guidance p { color: var(--muted); font-size: .84rem; line-height: 1.45; max-width: 68ch; }
+.public-motd-alert[data-tone="warn"] { border-color: #6b542a; }
+.public-motd-alert[data-tone="warn"] > strong { color: var(--amber-light); }
+.public-motd-alert[data-tone="error"] { border-color: #6f4237; }
+.public-motd-alert[data-tone="error"] > strong { color: var(--alert); }
+.public-motd-guidance > strong { color: var(--text); }
+.public-motd { display: grid; gap: .55rem; padding: .85rem 0; border-block: 1px solid var(--edge); }
+.public-motd-urls { display: grid; gap: .5rem; }
+.public-motd-urls > div { display: grid; gap: .15rem; }
+.public-motd-urls strong { color: var(--amber-light); font-size: .88rem; }
+.public-motd code { font: .85rem/1.5 var(--data); overflow-wrap: anywhere; }
+.public-motd p { color: var(--muted); font-size: .86rem; line-height: 1.45; max-width: 68ch; }
+.public-settings .config-actions { align-items: center; }
+.public-settings .config-actions .feedback { margin: 0; }
+@media (max-width: 37rem) {
+  .public-settings-fields { grid-template-columns: minmax(0, 1fr); }
+  .public-settings .config-actions { flex-direction: column; align-items: stretch; }
+  .public-settings .config-actions .actions { justify-content: flex-start; }
+}
 .admins-section { margin-top: 2.5rem; }
 .admins-summary { display: flex; justify-content: space-between; align-items: start; gap: 1rem; border-top: 1px solid var(--edge); padding: 1rem 0; }
 .admins-summary h2 { font: 700 1.6rem/1.05 var(--display); }

@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-//go:embed web/*
+//go:embed web/dist/*
 var web embed.FS
 
 type panel struct {
@@ -60,7 +60,7 @@ func (p *panel) start() error {
 }
 
 func (p *panel) handler(password string) http.Handler {
-	assets, err := fs.Sub(web, "web")
+	assets, err := fs.Sub(web, "web/dist")
 	if err != nil {
 		panic(err)
 	}
@@ -84,6 +84,7 @@ func (p *panel) handler(password string) http.Handler {
 	mux.HandleFunc("/api/workshop", p.readWrite(p.workshopStatus, p.workshopStart))
 	mux.HandleFunc("/api/workshop/events", readOnly(p.workshopEvents))
 	mux.HandleFunc("/api/config", p.readWrite(p.configStatus, p.configSave))
+	mux.HandleFunc("/api/public-settings", p.readWrite(p.publicSettingsGet, p.publicSettingsSave(password)))
 	mux.HandleFunc("/api/config/push", p.mutation(p.configAction(false)))
 	mux.HandleFunc("/api/config/pull", p.mutation(p.configAction(true)))
 	mux.HandleFunc("/api/commands", readOnly(p.commandsList))
@@ -101,6 +102,25 @@ func (p *panel) handler(password string) http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
+		settings, err := p.loadPublicSettings()
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "public settings unavailable")
+			return
+		}
+		if settings.Enabled {
+			if equalAuthority(r.Host, settings.PublicHost) || (settings.MOTDHTTPHost != "" && equalAuthority(r.Host, settings.MOTDHTTPHost)) {
+				p.publicLeaderboard(w, r)
+				return
+			}
+			if !equalAuthority(r.Host, settings.PanelHost) {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		if settings.Enabled && password == "" {
+			writeError(w, http.StatusForbidden, "a panel password is required when public routing is enabled")
+			return
+		}
 		if password == "" && !loopbackHost(r.Host) {
 			writeError(w, http.StatusForbidden, "only localhost is allowed without a panel password")
 			return
@@ -153,7 +173,12 @@ func sameOrigin(r *http.Request) bool {
 		scheme, defaultPort = "https", "443"
 	}
 	if origin.Scheme != scheme {
-		return false
+		// A TLS-terminating proxy leaves r.TLS nil. Browser-controlled Fetch
+		// Metadata, unlike forwarded headers, establishes the public origin.
+		if r.TLS != nil || origin.Scheme != "https" || r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+			return false
+		}
+		defaultPort = "443"
 	}
 	request := url.URL{Host: r.Host}
 	port := func(u *url.URL) string {

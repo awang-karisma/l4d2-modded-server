@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Leaderboard</title>
+<style>
+body {
+  margin: 0;
+  background: #171b1b;
+  color: #e9eee9;
+  font: 16px/1.5 Arial, sans-serif;
+}
+main, header, footer {
+  display: block;
+}
+main {
+  max-width: 960px;
+  margin: auto;
+  padding: 28px 20px 60px;
+}
+header {
+  border-bottom: 2px solid #8db69a;
+  padding-bottom: 20px;
+  margin-bottom: 20px;
+}
+h1 {
+  font-size: 32px;
+  line-height: 1.1;
+  margin: 0 0 8px;
+}
+p {
+  color: #bac8bd;
+  margin: 0;
+}
+.table {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+th, td {
+  padding: 12px 10px;
+  border-bottom: 1px solid #39443d;
+}
+th {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: #b5c9b8;
+}
+th:nth-child(2), td:nth-child(2) {
+  text-align: left;
+  white-space: normal;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+  min-width: 140px;
+}
+td:first-child {
+  color: #9dc5a5;
+}
+td:nth-child(2) {
+  font-weight: bold;
+}
+tbody tr:first-child {
+  background: #26362c;
+}
+.empty {
+  padding: 30px 0;
+}
+footer {
+  margin-top: 24px;
+  color: #bac8bd;
+  font-size: 13px;
+}
+@media (max-width: 600px) {
+  main {
+    padding: 20px 14px 40px;
+  }
+  h1 {
+    font-size: 27px;
+  }
+  table, tbody, tr, td {
+    display: block;
+  }
+  table {
+    min-width: 0;
+    white-space: normal;
+    text-align: left;
+  }
+  thead {
+    display: none;
+  }
+  tr {
+    padding: 10px 12px;
+    border-bottom: 1px solid #39443d;
+  }
+  td, td:nth-child(2) {
+    min-width: 0;
+    padding: 3px 0;
+    border: 0;
+    text-align: right;
+    word-wrap: break-word;
+  }
+  td:before {
+    content: attr(data-label);
+    float: left;
+    color: #b5c9b8;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+  }
+  td:nth-child(2) {
+    overflow: hidden;
+  }
+  td:nth-child(2):before {
+    margin-right: 16px;
+  }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Leaderboard</h1>
+    <p>Top survivors, ranked by points.</p>
+  </header>
+  {{if .}}
+  <div class="table">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Rank</th>
+          <th scope="col">Player</th>
+          <th scope="col">Points</th>
+          <th scope="col">Common</th>
+          <th scope="col">Special</th>
+          <th scope="col">Headshots</th>
+          <th scope="col">Revives</th>
+          <th scope="col">Campaigns</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .}}
+        <tr>
+          <td data-label="Rank">{{.Rank}}</td>
+          <td data-label="Player">{{.Name}}</td>
+          <td data-label="Points">{{.Points}}</td>
+          <td data-label="Common">{{.Common}}</td>
+          <td data-label="Special">{{.Special}}</td>
+          <td data-label="Headshots">{{.Headshots}}</td>
+          <td data-label="Revives">{{.Revives}}</td>
+          <td data-label="Campaigns">{{.Campaigns}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  <footer>Showing up to 100 players.</footer>
+  {{else}}
+  <p class="empty">No scores yet. Play a campaign to get on the board.</p>
+  {{end}}
+</main>
+</body>
+</html>

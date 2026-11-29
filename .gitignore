@@ -2,3 +2,5 @@
 *.log
 mods/addons/*.vpk
 mods/sourcemod/plugins/*.smx
+panel/frontend/node_modules/
+panel/web/dist/

@@ -19,7 +19,7 @@ docker compose restart         # Restart container and re-sync mods/configs
 docker compose down            # Stop and remove container (keeps l4d2_data and l4d2_logs volumes)
 ```
 
-> **First-boot / build time:** The initial `docker compose up -d --build` pulls `sourceservers/left4dead2` (full L4D2 dedicated server image) and `golang:1.25-bookworm`, builds the Go dashboard, downloads Metamod:Source and SourceMod, and compiles `l4d2_panel_bridge.sp`. Expect several minutes on first build depending on network speed; subsequent restarts reuse the built image with no new downloads.
+> **First-boot / build time:** The initial `docker compose up -d --build` pulls `sourceservers/left4dead2` (full L4D2 dedicated server image), `node:22-bookworm`, and `golang:1.25-bookworm`, builds the SolidJS frontend and Go dashboard, downloads Metamod:Source and SourceMod, and compiles `l4d2_panel_bridge.sp`. Expect several minutes on first build depending on network speed; subsequent restarts reuse the built image with no new downloads.
 
 > **Architecture:** `docker-compose.yml` sets `platform: linux/amd64` because `srcds_linux` is an x86/x86_64 Linux binary (required on Docker Desktop for Apple Silicon / ARM64 hosts).
 
@@ -32,6 +32,37 @@ docker compose down            # Stop and remove container (keeps l4d2_data and 
   ssh -N -L 8080:127.0.0.1:8080 user@your-server
   ```
   Then open `http://127.0.0.1:8080` in your local browser.
+
+### Public leaderboard and in-game MOTD
+
+The public leaderboard is disabled by default. To enable it, first set a nonempty `PANEL_PASSWORD` and recreate the container. Configure a reverse proxy with two distinct hostnames: one for the authenticated panel and one for the public leaderboard. The default Compose port binding stays on `127.0.0.1`, so a proxy on the Docker host can forward both hosts to `127.0.0.1:${PANEL_PORT:-8080}`. Forward the original `Host` header unchanged; forwarded-host headers are deliberately ignored. Terminate TLS at the proxy and protect the panel with HTTPS. Never expose the no-password panel through a reverse proxy: its local-only Host check is not a substitute for authentication.
+
+When TLS terminates at the proxy, panel mutations require a browser that sends the standard `Sec-Fetch-Site: same-origin` header. Forwarded scheme headers are not trusted; older browsers that omit Fetch Metadata can view the panel but cannot save changes through such a proxy.
+
+Open the panel through its intended hostname, then enter that exact authority and the leaderboard authority in the public settings and enable it. Include a port only if browsers actually send it in the Host header (for example, `scores.example.com:8443`); hostnames are case-insensitive, but ports must match exactly. The two authorities must differ. The scheme selects the public URL, not the listener's TLS configuration. Routing changes immediately: the public host serves only the leaderboard at `/`, while the panel host still requires Basic Auth; other hosts return 404. Changing the panel hostname requires disabling the feature, opening the panel through the new hostname, and enabling it again. Configure DNS and proxy routes first. Direct-IP and localhost access do not bypass the configured host restrictions.
+
+On the next game server start, the panel writes a separate `l4d2-panel-motd.txt` in the game directory containing the configured leaderboard URL and selects it with `+motdfile`. It never changes `config/motd.txt`. Restart the game server after enabling, disabling, or changing the public host or scheme; disabling returns to the ordinary MOTD on restart. The game client must be able to reach the public URL, and its embedded browser must support the chosen HTTP/TLS configuration; some game client settings may suppress MOTDs. The page uses server-rendered HTML and does not require JavaScript.
+
+For L4D2's direct MOTD URL, configure the optional MOTD HTTP host in public settings. Its authority must differ from the panel authority; it may be the same as the public leaderboard authority if that host also serves HTTP. Configure the proxy to forward that HTTP host directly to the leaderboard without an HTTP-to-HTTPS redirect, preserving `Host`. The game client accepts direct `http://` MOTD URLs but not bare `https://` URLs, and its older embedded browser may not support modern TLS. The regular public URL and its scheme remain unchanged. Leaving the MOTD HTTP host empty preserves the previous generated URL, including HTTPS, so existing installations are not silently downgraded. Restart the game after changing the MOTD HTTP host.
+
+HTTP is unencrypted and unauthenticated: anyone on the network can observe or alter the MOTD (including through a man-in-the-middle attack). Publish only information intended to be public, and do not enter credentials into an HTTP MOTD. Keep the authenticated panel exclusively behind HTTPS. Configure the proxy's HTTP listener to accept only the configured MOTD/public leaderboard authority and reject requests with the panel authority or any unknown `Host`; do not forward a catch-all HTTP virtual host to the application. The `Host` header is attacker-controlled: an attacker can send the panel authority to the HTTP listener regardless of the URL or DNS name used. The application receives proxied HTTP requests and cannot determine whether the original connection used TLS, so application host routing alone cannot enforce HTTPS for the panel.
+
+Settings persist in `/data/rankings.db`, independently of container recreation. If a stored hostname or lost proxy configuration locks you out, stop the container, back up the database (including any SQLite WAL files), and use SQLite on the stopped database to run `DELETE FROM public_settings WHERE id=1;`. Restart the container to restore the default disabled routing, then correct the proxy and settings. The database is in the Compose `l4d2_data` volume; `docker volume inspect` shows its host mountpoint. Removing `PANEL_PASSWORD` while public routing is enabled blocks panel access rather than disabling authentication; restore the password or use the recovery procedure.
+
+### Dashboard development
+
+The dashboard frontend lives in `panel/frontend` as a SolidJS/Vite project. Node.js and pnpm 12.23.0 are required for local frontend work. Build its assets before building or testing the Go panel: the Go binary embeds `panel/web/dist`.
+
+```bash
+cd panel/frontend
+pnpm install --frozen-lockfile
+pnpm build
+cd ..
+go test ./...
+go build .
+```
+
+For frontend development, run `pnpm dev` in `panel/frontend`; Vite proxies `/api` (including the event streams) to the panel at `http://127.0.0.1:8080`. The production Docker build performs the frontend build automatically before compiling the panel. No Node.js runtime is needed in the final image.
 
 ## Host Permissions (`L4D2_UID` / `L4D2_GID`) & `/data` Volume
 

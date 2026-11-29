@@ -326,6 +326,10 @@ func (s *supervisor) start() error {
 	if err := s.launch.prepareWithAdmins(&s.logs, panelAdmins); err != nil {
 		return s.failStart(fmt.Errorf("prepare game files: %w", err))
 	}
+	motdArgs, err := s.publicMOTDArgs()
+	if err != nil {
+		return s.failStart(err)
+	}
 	master, slave, masterFD, err := openConsolePTY()
 	if err != nil {
 		return s.failStart(fmt.Errorf("open game console: %w", err))
@@ -341,7 +345,7 @@ func (s *supervisor) start() error {
 	}
 	s.query = queryInfo{}
 	s.rconPlayers = nil
-	cmd := exec.Command(s.launch.binary, s.launch.args()...)
+	cmd := exec.Command(s.launch.binary, append(s.launch.args(), motdArgs...)...)
 	cmd.Dir = s.launch.serverDir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	for _, variable := range os.Environ() {

@@ -8,3 +8,5 @@ README.md
 docker-compose.yml
 panel/l4d2-panel
 plugins/*.smx
+panel/frontend/node_modules/
+panel/web/dist/
