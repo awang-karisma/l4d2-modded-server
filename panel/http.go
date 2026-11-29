@@ -491,7 +491,7 @@ func (p *panel) consoleAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid console command")
 		return
 	}
-	if err := p.game.consoleCommand(body.Command); errors.Is(err, errNotRunning) {
+	if err := p.game.consoleCommand(body.Command); errors.Is(err, errNotRunning) || errors.Is(err, errCommandBusy) {
 		writeError(w, http.StatusConflict, err.Error())
 	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -588,8 +588,10 @@ func (p *panel) commandsExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := p.game.consoleCommand(toExec); errors.Is(err, errNotRunning) {
+	if err := p.game.executeWithFeedback(toExec, 5*time.Second, 1500*time.Millisecond); errors.Is(err, errNotRunning) || errors.Is(err, errCommandBusy) {
 		writeError(w, http.StatusConflict, err.Error())
+	} else if errors.Is(err, errCommandEchoTimeout) {
+		writeError(w, http.StatusGatewayTimeout, err.Error())
 	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 	} else {

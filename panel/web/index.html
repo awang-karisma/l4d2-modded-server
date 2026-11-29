@@ -141,11 +141,24 @@
                     <button type="submit" id="command-execute" class="primary">Execute Command</button>
                     <button type="button" id="command-copy">Copy</button>
                   </div>
-                  <p class="feedback" id="command-feedback" role="status"></p>
                 </form>
               </div>
+              <p class="feedback" id="command-feedback" role="status"></p>
             </div>
           </div>
+          <section class="commands-console" aria-labelledby="commands-console-heading">
+            <header class="pane-heading"><h2 id="commands-console-heading">Live server console</h2></header>
+            <div class="console-toolbar">
+              <label for="commands-console-filter">Filter</label>
+              <input type="search" id="commands-console-filter" placeholder="Filter output lines..." autocomplete="off">
+              <label class="console-toggle"><input type="checkbox" id="commands-console-autoscroll" checked> Auto-scroll</label>
+              <button type="button" id="commands-console-clear">Clear</button>
+            </div>
+            <div class="console-box" id="commands-console-scroll" tabindex="0" aria-label="Live server console">
+              <p class="empty" id="commands-console-message">Loading console output&hellip;</p>
+              <pre id="commands-console-lines" hidden></pre>
+            </div>
+          </section>
         </section>
 
         <section id="view-maps" aria-labelledby="title-maps" hidden>

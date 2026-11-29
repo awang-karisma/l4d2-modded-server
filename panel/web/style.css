@@ -109,6 +109,7 @@ main { min-width: 0; padding: 2.3rem 0 3.25rem 2.5rem; }
 .console-box { height: clamp(18rem, 52vh, 36rem); overflow: auto; scrollbar-color: var(--edge) var(--inset); padding: .85rem; border: 1px solid var(--rule); background: var(--inset); }
 .console-box pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .78rem/1.55 var(--data); color: #ced9bb; }
 .console-box .empty { padding: .35rem 0; }
+.commands-console { margin-top: 2rem; }
 .console-command-form { display: flex; gap: .5rem; margin-top: .75rem; }
 .console-command-form input { flex: 1; min-width: 0; padding: .5rem .65rem; color: var(--text); background: var(--inset); border: 1px solid var(--edge); font: .85rem var(--data); }
 .console-command-form input::placeholder { color: var(--muted); opacity: 1; }

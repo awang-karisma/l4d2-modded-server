@@ -83,6 +83,9 @@ func (c *console) Write(data []byte) (int, error) {
 
 func (c *console) flush() {
 	line := strings.TrimSuffix(string(c.line), "\r")
+	if !c.truncated && c.supervisor != nil && c.child != nil {
+		c.supervisor.observeCommandEcho(c.child, line)
+	}
 	if strings.HasPrefix(line, configPrefix) || strings.Contains(line, "sm_panel_config ") {
 		if !c.truncated && strings.HasPrefix(line, configPrefix) && c.child != nil {
 			if diagnostic := c.child.bridge.receive(line, c.supervisor, c.child).diagnostic(); diagnostic != "" {
@@ -102,6 +105,9 @@ func (c *console) flush() {
 	} else if line != "" {
 		for _, secret := range c.secrets {
 			line = strings.ReplaceAll(line, secret, "[redacted]")
+		}
+		if c.supervisor != nil {
+			line = c.supervisor.redact(line)
 		}
 		if c.truncated {
 			line += " [truncated]"
@@ -145,11 +151,13 @@ type supervisor struct {
 	query            queryInfo
 	rconPassword     string
 
-	subMu       sync.Mutex
-	subscribers map[chan serverEvent]struct{}
+	subMu          sync.Mutex
+	subscribers    map[chan serverEvent]struct{}
 	cmdMu          sync.Mutex
 	cachedCommands []CommandInfo
 	commandsCached bool
+	feedbackMu     sync.Mutex
+	feedback       *commandFeedback
 }
 
 func (s *supervisor) initLogs() {
@@ -254,9 +262,15 @@ func (s *supervisor) consoleCommand(command string) error {
 	s.initLogs()
 	s.mu.Lock()
 	child := s.child
-	s.mu.Unlock()
-	if child == nil {
+	if child == nil || s.state == "stopping" || s.state == "restarting" {
+		s.mu.Unlock()
 		return errNotRunning
+	}
+	s.feedbackMu.Lock()
+	s.mu.Unlock()
+	defer s.feedbackMu.Unlock()
+	if s.feedback != nil {
+		return errCommandBusy
 	}
 	trimmed := strings.TrimSpace(command)
 	if strings.HasPrefix(trimmed, "changelevel ") || strings.HasPrefix(trimmed, "map ") {

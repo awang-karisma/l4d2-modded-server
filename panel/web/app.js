@@ -23,7 +23,6 @@ let renderedMaps = '';
 let renderedMods;
 let renderedRankings;
 let renderedLogs = '';
-let renderedConsoleLogs = '';
 let configBusy = false;
 let configDraft = null;
 let configSaved = {};
@@ -109,11 +108,10 @@ function showView() {
     else link.removeAttribute('aria-current');
   }
   document.title = `${view[0].toUpperCase()}${view.slice(1)} / Field Ledger`;
-  if (view === 'server' || view === 'console') {
+  if (view === 'server' || view === 'console' || view === 'commands') {
     if (!data.logs) load('logs');
     else renderLogs();
-  } else if (view === 'commands') {
-    loadCommands();
+    if (view === 'commands') loadCommands();
   } else {
     load(view);
   }
@@ -157,6 +155,11 @@ function updateButtons() {
   byId('config-push').disabled = !bridgeReady;
   byId('config-pull').disabled = !bridgeReady;
   byId('config-form').querySelectorAll('input').forEach(input => { input.disabled = !configReady; });
+  byId('command-execute').disabled = commandExecuting || !running();
+  byId('command-copy').disabled = commandExecuting;
+  byId('console-submit').disabled = commandExecuting;
+  byId('server-console-submit').disabled = commandExecuting;
+  for (const chip of document.querySelectorAll('.chip')) chip.disabled = commandExecuting;
   for (const el of document.querySelectorAll('[data-refresh]')) el.disabled = inflight.has(el.dataset.refresh) || (el.dataset.refresh === 'config' && configBusy);
 }
 
@@ -207,26 +210,27 @@ function renderLogs() {
     if (end) scroll.scrollTop = scroll.scrollHeight;
   }
 
-  const consolePre = byId('console-lines');
-  const consoleScroll = byId('console-scroll');
   const filter = byId('console-filter').value.trim().toLowerCase();
   const filtered = lines ? (filter ? lines.filter(line => line.toLowerCase().includes(filter)) : lines) : null;
-  const autoScroll = byId('console-autoscroll').checked || (consoleScroll.scrollHeight - consoleScroll.scrollTop - consoleScroll.clientHeight <= 16);
-  message(
-    'console-message',
-    error ? `Console unavailable: ${error}`
-      : !filtered ? 'Loading console output\u2026'
-      : filtered.length ? ''
-      : filter ? 'No matching console lines.'
-      : 'No output yet. Start the server to see its console.',
-    error ? 'error' : '',
-  );
-  consolePre.hidden = !filtered?.length;
   const consoleOutput = filtered?.join('\n') || '';
-  if (consoleOutput !== renderedConsoleLogs) {
-    renderedConsoleLogs = consoleOutput;
-    consolePre.textContent = consoleOutput;
-    if (autoScroll) consoleScroll.scrollTop = consoleScroll.scrollHeight;
+  for (const prefix of ['console', 'commands-console']) {
+    const consolePre = byId(`${prefix}-lines`);
+    const consoleScroll = byId(`${prefix}-scroll`);
+    const autoScroll = byId(`${prefix}-autoscroll`).checked || (consoleScroll.scrollHeight - consoleScroll.scrollTop - consoleScroll.clientHeight <= 16);
+    message(
+      `${prefix}-message`,
+      error ? `Console unavailable: ${error}`
+        : !filtered ? 'Loading console output\u2026'
+        : filtered.length ? ''
+        : filter ? 'No matching console lines.'
+        : 'No output yet. Start the server to see its console.',
+      error ? 'error' : '',
+    );
+    consolePre.hidden = !filtered?.length;
+    if (consolePre.textContent !== consoleOutput) {
+      consolePre.textContent = consoleOutput;
+      if (autoScroll) consoleScroll.scrollTop = consoleScroll.scrollHeight;
+    }
   }
 }
 
@@ -643,6 +647,7 @@ function connectEvents() {
     errors.status = 'Event stream disconnected. Reconnecting\u2026';
     renderStatus();
     updateButtons();
+    if (commandExecuting) message('command-feedback', 'Console stream disconnected. Waiting for the execution request to finish\u2026', 'wait');
   });
   eventsSource.addEventListener('status', event => {
     errors.status = null;
@@ -672,7 +677,7 @@ function connectEvents() {
 
 async function sendConsoleCommand(rawCommand, feedbackId, inputEl) {
   const command = rawCommand.trim();
-  if (!command) return;
+  if (!command || commandExecuting) return;
   if (commandHistory[commandHistory.length - 1] !== command) commandHistory.push(command);
   historyIndex = commandHistory.length;
   message(feedbackId, `Sending: ${command}\u2026`, 'wait');
@@ -713,17 +718,26 @@ for (const chip of document.querySelectorAll('.chip')) {
     sendConsoleCommand(input.value, 'console-feedback', input);
   });
 }
-byId('console-filter').addEventListener('input', renderLogs);
-byId('console-autoscroll').addEventListener('change', event => {
-  if (event.target.checked) {
-    const scroll = byId('console-scroll');
-    scroll.scrollTop = scroll.scrollHeight;
-  }
-});
-byId('console-clear').addEventListener('click', () => {
-  data.logs = { lines: [] };
-  renderLogs();
-});
+for (const prefix of ['console', 'commands-console']) {
+  const other = prefix === 'console' ? 'commands-console' : 'console';
+  byId(`${prefix}-filter`).addEventListener('input', event => {
+    byId(`${other}-filter`).value = event.target.value;
+    renderLogs();
+  });
+  byId(`${prefix}-autoscroll`).addEventListener('change', event => {
+    byId(`${other}-autoscroll`).checked = event.target.checked;
+    if (event.target.checked) {
+      for (const name of ['console', 'commands-console']) {
+        const scroll = byId(`${name}-scroll`);
+        scroll.scrollTop = scroll.scrollHeight;
+      }
+    }
+  });
+  byId(`${prefix}-clear`).addEventListener('click', () => {
+    data.logs = { lines: [] };
+    renderLogs();
+  });
+}
 
 
 // --- Commands view ---
@@ -920,8 +934,6 @@ function selectCommand(cmd) {
   flagEl.hidden = !cmd.flag_letters;
   if (cmd.flag_letters) flagEl.textContent = `Flag: ${cmd.flag_letters}`;
 
-  message('command-feedback', '');
-
   const fields = byId('command-param-fields');
   const params = Array.isArray(cmd.params) ? cmd.params : [];
 
@@ -1064,28 +1076,27 @@ function updateCommandPreview() {
 
 async function executeSelectedCommand(event) {
   event.preventDefault();
-  if (!selectedCommand || commandExecuting) return;
+  if (!selectedCommand || commandExecuting || !running()) return;
   const args = buildCommandArgs();
   const fullCommand = args ? `${selectedCommand.name} ${args}` : selectedCommand.name;
   commandExecuting = true;
-  byId('command-execute').disabled = true;
-  message('command-feedback', `Executing ${fullCommand}\u2026`, 'wait');
+  updateButtons();
+  message('command-feedback', `Waiting for the server to echo: ${fullCommand}\u2026`, 'wait');
   try {
-    try {
-      await api('commands/execute', { command: selectedCommand.name, args });
-    } catch (err) {
-      if (err.status === 404 || err.status === 501) {
-        await api('console', { command: fullCommand });
-      } else {
-        throw err;
-      }
-    }
-    message('command-feedback', `Executed: ${fullCommand}`);
+    await api('commands/execute', { command: selectedCommand.name, args });
+    message('command-feedback', `Server echoed: ${fullCommand}. Check the console for output; the echo does not confirm command success.`);
   } catch (error) {
-    message('command-feedback', errorText(error), 'error');
+    const detail = error.status === 504
+      ? 'No matching server echo arrived within 5 seconds. Check the console before retrying.'
+      : error.status === 409
+        ? `${errorText(error)} Check whether the server is running or another command is still executing.`
+        : error.name === 'TimeoutError' || error instanceof TypeError
+          ? `${errorText(error)} The command outcome is unknown; check the console before retrying.`
+          : errorText(error);
+    message('command-feedback', detail, 'error');
   } finally {
     commandExecuting = false;
-    byId('command-execute').disabled = false;
+    updateButtons();
   }
 }
 

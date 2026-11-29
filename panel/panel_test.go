@@ -1197,7 +1197,7 @@ while IFS= read -r line; do
     printf '[L4D2PLY/1] %s done 1\n' "$nonce"
     ;;
   *)
-    printf 'fixture received: %s\n' "$line"
+    printf '%s\n' "$line"
     ;;
   esac
 done
@@ -1265,8 +1265,8 @@ done
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("expected 204 No Content, got %d: %s", w.Code, w.Body.String())
 	}
-	if !slices.Contains(game.logs.snapshot(), "> sm_sethpplayer #2 100") {
-		t.Fatalf("expected log to contain command, got: %q", game.logs.snapshot())
+	if !slices.Contains(game.logs.snapshot(), "sm_sethpplayer #2 100") {
+		t.Fatalf("expected log to contain echoed command, got: %q", game.logs.snapshot())
 	}
 
 	// POST /api/commands/execute with full_command
@@ -1274,8 +1274,8 @@ done
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("expected 204 No Content, got %d: %s", w.Code, w.Body.String())
 	}
-	if !slices.Contains(game.logs.snapshot(), "> sm_slap #2 10") {
-		t.Fatalf("expected log to contain full_command, got: %q", game.logs.snapshot())
+	if !slices.Contains(game.logs.snapshot(), "sm_slap #2 10") {
+		t.Fatalf("expected log to contain echoed full_command, got: %q", game.logs.snapshot())
 	}
 
 	// Test cache invalidation on map change
