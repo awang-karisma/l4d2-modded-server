@@ -110,7 +110,7 @@ func (p *panel) handler(password string) http.Handler {
 		}
 		if settings.Enabled {
 			if equalAuthority(r.Host, settings.PublicHost) || (settings.MOTDHTTPHost != "" && equalAuthority(r.Host, settings.MOTDHTTPHost)) {
-				p.publicLeaderboard(w, r)
+				p.publicRoutes(w, r)
 				return
 			}
 			if !equalAuthority(r.Host, settings.PanelHost) {

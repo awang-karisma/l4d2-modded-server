@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{if .Session}}Game details{{else}}Game history{{end}}</title>
+<style>
+body { margin: 0; background: #171b1b; color: #e9eee9; font: 16px/1.5 Arial, sans-serif; }
+main { display: block; max-width: 620px; margin: auto; padding: 20px 14px 40px; }
+h1 { font-size: 27px; line-height: 1.1; margin: 0 0 8px; }
+h2 { font-size: 20px; margin: 0 0 4px; word-wrap: break-word; }
+h3 { font-size: 14px; color: #b5c9b8; margin: 14px 0 2px; }
+p { margin: 0; color: #bac8bd; word-wrap: break-word; }
+a { color: #b1dab9; }
+a:focus { outline: 2px solid #b1dab9; }
+header { display: block; border-bottom: 2px solid #8db69a; padding-bottom: 16px; margin-bottom: 16px; }
+nav { display: block; margin: 12px 0; }
+.entry, .player { border-bottom: 1px solid #39443d; padding: 14px 0; }
+.entry a { font-weight: bold; word-wrap: break-word; }
+.meta { color: #bac8bd; font-size: 14px; word-wrap: break-word; }
+.stats { color: #e9eee9; word-wrap: break-word; }
+.empty { padding: 20px 0; }
+.paging { margin-top: 20px; }
+</style>
+</head>
+<body>
+<main>
+{{if .Session}}
+  <header>
+    <h1>Game #{{.Session.ID}}</h1>
+    <p>{{.Session.MapName}}{{if .Session.Campaign}} &middot; {{.Session.Campaign}}{{end}}</p>
+    <p>{{utc .Session.StartedAt}} &middot; {{.Session.PlayerCount}} {{if eq .Session.PlayerCount 1}}player{{else}}players{{end}}</p>
+  </header>
+  <nav><a href="/history{{if gt .Page 1}}?page={{.Page}}{{end}}">Back to game history</a> &middot; <a href="/">Leaderboard</a></nav>
+  <h2>Players</h2>
+  {{range .Players}}
+  <div class="player">
+    <h2>{{.Name}}</h2>
+    <h3>Score</h3>
+    <p class="stats">Points: {{.Points}} &middot; Finales: {{.Campaigns}}</p>
+    <h3>Kills</h3>
+    <p class="stats">Common: {{.Common}} &middot; Special total: {{.Special}} &middot; Headshots: {{.Headshots}}</p>
+    <p class="stats">Smoker: {{.Smoker}} &middot; Boomer: {{.Boomer}} &middot; Hunter: {{.Hunter}} &middot; Spitter: {{.Spitter}} &middot; Jockey: {{.Jockey}} &middot; Charger: {{.Charger}} &middot; Tank: {{.Tank}} &middot; Witch: {{.Witch}}</p>
+    <h3>Items</h3>
+    <p class="stats">Medkits: {{.Medkits}} &middot; Pills: {{.Pills}} &middot; Adrenaline: {{.Adrenaline}} &middot; Defibrillators: {{.Defibs}}</p>
+    <h3>Survival</h3>
+    <p class="stats">Revives: {{.Revives}} &middot; Incapacitations: {{.Incaps}} &middot; Deaths: {{.Deaths}} &middot; Friendly fire damage: {{.FFDamage}}</p>
+  </div>
+  {{else}}
+  <p class="empty">No player statistics were recorded for this game.</p>
+  {{end}}
+{{else}}
+  <header>
+    <h1>Game history</h1>
+    <p>Recorded map runs, newest first.</p>
+  </header>
+  <nav><a href="/">Leaderboard</a></nav>
+  {{range .Sessions}}
+  <div class="entry">
+    <a href="/history/{{.ID}}{{if gt $.Page 1}}?page={{$.Page}}{{end}}">{{.MapName}} <small>&middot; Game #{{.ID}}</small></a>
+    <p class="meta">{{if .Campaign}}{{.Campaign}} &middot; {{end}}{{utc .StartedAt}} &middot; {{.PlayerCount}} {{if eq .PlayerCount 1}}player{{else}}players{{end}}</p>
+  </div>
+  {{else}}
+  <p class="empty">No games recorded yet.</p>
+  {{end}}
+  <nav class="paging">
+    {{if .Previous}}<a href="/history{{if gt .Previous 1}}?page={{.Previous}}{{end}}">Previous</a> &middot; {{end}}Page {{.Page}}{{if .Next}} &middot; <a href="/history?page={{.Next}}">Next</a>{{end}}
+  </nav>
+{{end}}
+</main>
+</body>
+</html>

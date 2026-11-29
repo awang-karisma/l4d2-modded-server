@@ -54,6 +54,7 @@ type statEvent struct {
 	sessionCounter int
 	mapName        string
 	isMapStart     bool
+	run            *mapRun
 }
 
 func decodeHexName(raw string) (string, bool) {
@@ -193,11 +194,6 @@ func parseStat(line string) (statEvent, bool) {
 	}
 }
 
-type sessionKey struct {
-	counter int
-	steamID uint64
-}
-
 var l4d2Campaigns = []struct {
 	name string
 	maps []string
@@ -218,16 +214,22 @@ var l4d2Campaigns = []struct {
 	{"The Last Stand", []string{"c14m1_junkyard", "c14m2_lighthouse"}},
 }
 
+type mapRun struct {
+	counter   int
+	mapName   string
+	startedAt int64
+	id        int64 // accessed only by the writer, and published after commit
+}
+
 type statsStore struct {
-	db             *sql.DB
-	queue          chan statEvent
-	done           chan struct{}
-	mu             sync.Mutex
-	closed         bool
-	dropped        atomic.Uint64
-	sessionMu      sync.Mutex
-	mapSessions    map[int]string
-	activeSessions map[sessionKey]int64
+	db         *sql.DB
+	queue      chan statEvent
+	done       chan struct{}
+	mu         sync.Mutex
+	closed     bool
+	dropped    atomic.Uint64
+	sessionMu  sync.Mutex
+	currentRun *mapRun
 }
 
 func openStats(path string) (*statsStore, error) {
@@ -328,7 +330,14 @@ func openStats(path string) (*statsStore, error) {
 		ff_damage      INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX IF NOT EXISTS idx_sessions_steam ON player_sessions(steam_id, ended_at DESC);
-	CREATE INDEX IF NOT EXISTS idx_sessions_map ON player_sessions(map_id);`); err != nil {
+	CREATE INDEX IF NOT EXISTS idx_sessions_map ON player_sessions(map_id);
+	CREATE TABLE IF NOT EXISTS game_sessions (
+		id INTEGER PRIMARY KEY,
+		map_name TEXT NOT NULL,
+		map_id INTEGER REFERENCES campaign_maps(id),
+		started_at INTEGER NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS idx_game_sessions_started ON game_sessions(started_at DESC, id DESC);`); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -383,16 +392,29 @@ func openStats(path string) (*statsStore, error) {
 			}
 		}
 	}
+	hasGameSession, err := tableHasColumn(db, "player_sessions", "game_session_id")
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	if !hasGameSession {
+		if _, err := db.Exec(`ALTER TABLE player_sessions ADD COLUMN game_session_id INTEGER REFERENCES game_sessions(id)`); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_player_sessions_game_player ON player_sessions(game_session_id, steam_id)`); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS players_history ON players (last_seen DESC, points DESC, steam_id ASC);`); err != nil {
 		db.Close()
 		return nil, err
 	}
 	store := &statsStore{
-		db:             db,
-		queue:          make(chan statEvent, queueSize),
-		done:           make(chan struct{}),
-		mapSessions:    make(map[int]string),
-		activeSessions: make(map[sessionKey]int64),
+		db:    db,
+		queue: make(chan statEvent, queueSize),
+		done:  make(chan struct{}),
 	}
 	go store.writeLoop()
 	return store, nil
@@ -420,8 +442,7 @@ func tableHasColumn(db *sql.DB, table, column string) (bool, error) {
 
 func (s *statsStore) clearActiveSessions() {
 	s.sessionMu.Lock()
-	clear(s.mapSessions)
-	clear(s.activeSessions)
+	s.currentRun = nil
 	s.sessionMu.Unlock()
 }
 
@@ -429,10 +450,15 @@ func (s *statsStore) offer(line string) {
 	if event, ok := parseStat(line); ok {
 		if event.isMapStart {
 			s.sessionMu.Lock()
-			s.mapSessions[event.sessionCounter] = event.mapName
+			s.currentRun = &mapRun{counter: event.sessionCounter, mapName: event.mapName, startedAt: time.Now().Unix()}
 			s.sessionMu.Unlock()
 			return
 		}
+		s.sessionMu.Lock()
+		if s.currentRun != nil && s.currentRun.counter == event.sessionCounter {
+			event.run = s.currentRun
+		}
+		s.sessionMu.Unlock()
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if !s.closed {
@@ -521,6 +547,8 @@ func (s *statsStore) writeBatch(batch []statEvent) error {
 	if err != nil {
 		return err
 	}
+	var pendingRuns map[*mapRun]int64
+	var sessionStmt *sql.Stmt
 	for _, event := range batch {
 		specialKills := event.smoker + event.boomer + event.hunter + event.spitter + event.jockey + event.charger + event.tank + event.witch
 		if _, err := stmt.ExecContext(ctx,
@@ -531,72 +559,77 @@ func (s *statsStore) writeBatch(batch []statEvent) error {
 			return err
 		}
 
-		s.sessionMu.Lock()
-		mapName := s.mapSessions[event.sessionCounter]
-		key := sessionKey{counter: event.sessionCounter, steamID: event.id}
-		sessionID, hasActive := s.activeSessions[key]
-		s.sessionMu.Unlock()
-		if mapName == "" {
+		if event.run == nil {
 			continue
 		}
-		if !hasActive {
-			var mapID sql.NullInt64
-			err := tx.QueryRowContext(ctx, `SELECT id FROM campaign_maps WHERE map_name = ?`, mapName).Scan(&mapID)
-			if err != nil && err != sql.ErrNoRows {
+		run := event.run
+		gameID := run.id
+		if gameID == 0 {
+			gameID = pendingRuns[run]
+		}
+		if gameID == 0 {
+			res, err := tx.ExecContext(ctx, `INSERT INTO game_sessions (map_name, map_id, started_at)
+				VALUES (?, (SELECT id FROM campaign_maps WHERE map_name = ?), ?)`, run.mapName, run.mapName, run.startedAt)
+			if err != nil {
 				return err
 			}
-			res, err := tx.ExecContext(ctx, `INSERT INTO player_sessions
+			gameID, err = res.LastInsertId()
+			if err != nil {
+				return err
+			}
+			if pendingRuns == nil {
+				pendingRuns = make(map[*mapRun]int64)
+			}
+			pendingRuns[run] = gameID
+		}
+		if sessionStmt == nil {
+			sessionStmt, err = tx.PrepareContext(ctx, `INSERT INTO player_sessions
 				(steam_id, map_id, map_name, started_at, ended_at, points, common_kills, special_kills, headshots, revives, finales, name,
 				smoker_kills, boomer_kills, hunter_kills, spitter_kills, jockey_kills, charger_kills, tank_kills, witch_kills,
-				medkits, pills, adrenaline, defibs, incaps, deaths, ff_damage)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				event.id, mapID, mapName, now, now, event.points, event.common, specialKills, event.headshot, event.revive, event.finale, event.name,
-				event.smoker, event.boomer, event.hunter, event.spitter, event.jockey, event.charger, event.tank, event.witch,
-				event.medkits, event.pills, event.adrenaline, event.defibs, event.incaps, event.deaths, event.ffDamage)
+				medkits, pills, adrenaline, defibs, incaps, deaths, ff_damage, game_session_id)
+				VALUES (?, (SELECT map_id FROM game_sessions WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT(game_session_id, steam_id) DO UPDATE SET
+				ended_at = max(player_sessions.ended_at, excluded.ended_at),
+				name = coalesce(nullif(excluded.name, ''), player_sessions.name),
+				points = player_sessions.points + excluded.points,
+				common_kills = player_sessions.common_kills + excluded.common_kills,
+				special_kills = player_sessions.special_kills + excluded.special_kills,
+				headshots = player_sessions.headshots + excluded.headshots,
+				revives = player_sessions.revives + excluded.revives,
+				finales = player_sessions.finales + excluded.finales,
+				smoker_kills = player_sessions.smoker_kills + excluded.smoker_kills,
+				boomer_kills = player_sessions.boomer_kills + excluded.boomer_kills,
+				hunter_kills = player_sessions.hunter_kills + excluded.hunter_kills,
+				spitter_kills = player_sessions.spitter_kills + excluded.spitter_kills,
+				jockey_kills = player_sessions.jockey_kills + excluded.jockey_kills,
+				charger_kills = player_sessions.charger_kills + excluded.charger_kills,
+				tank_kills = player_sessions.tank_kills + excluded.tank_kills,
+				witch_kills = player_sessions.witch_kills + excluded.witch_kills,
+				medkits = player_sessions.medkits + excluded.medkits,
+				pills = player_sessions.pills + excluded.pills,
+				adrenaline = player_sessions.adrenaline + excluded.adrenaline,
+				defibs = player_sessions.defibs + excluded.defibs,
+				incaps = player_sessions.incaps + excluded.incaps,
+				deaths = player_sessions.deaths + excluded.deaths,
+				ff_damage = player_sessions.ff_damage + excluded.ff_damage`)
 			if err != nil {
-				return err
-			}
-			sessionID, err = res.LastInsertId()
-			if err != nil {
-				return err
-			}
-			s.sessionMu.Lock()
-			s.activeSessions[key] = sessionID
-			s.sessionMu.Unlock()
-		} else {
-			if _, err := tx.ExecContext(ctx, `UPDATE player_sessions SET
-				ended_at = max(ended_at, ?),
-				points = points + ?,
-				common_kills = common_kills + ?,
-				special_kills = special_kills + ?,
-				headshots = headshots + ?,
-				revives = revives + ?,
-				finales = finales + ?,
-				name = coalesce(nullif(?, ''), name),
-				smoker_kills = smoker_kills + ?,
-				boomer_kills = boomer_kills + ?,
-				hunter_kills = hunter_kills + ?,
-				spitter_kills = spitter_kills + ?,
-				jockey_kills = jockey_kills + ?,
-				charger_kills = charger_kills + ?,
-				tank_kills = tank_kills + ?,
-				witch_kills = witch_kills + ?,
-				medkits = medkits + ?,
-				pills = pills + ?,
-				adrenaline = adrenaline + ?,
-				defibs = defibs + ?,
-				incaps = incaps + ?,
-				deaths = deaths + ?,
-				ff_damage = ff_damage + ?
-				WHERE id = ?`,
-				now, event.points, event.common, specialKills, event.headshot, event.revive, event.finale, event.name,
-				event.smoker, event.boomer, event.hunter, event.spitter, event.jockey, event.charger, event.tank, event.witch,
-				event.medkits, event.pills, event.adrenaline, event.defibs, event.incaps, event.deaths, event.ffDamage, sessionID); err != nil {
 				return err
 			}
 		}
+		if _, err := sessionStmt.ExecContext(ctx,
+			event.id, gameID, run.mapName, now, now, event.points, event.common, specialKills, event.headshot, event.revive, event.finale, event.name,
+			event.smoker, event.boomer, event.hunter, event.spitter, event.jockey, event.charger, event.tank, event.witch,
+			event.medkits, event.pills, event.adrenaline, event.defibs, event.incaps, event.deaths, event.ffDamage, gameID); err != nil {
+			return err
+		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for run, id := range pendingRuns {
+		run.id = id
+	}
+	return nil
 }
 
 func (s *statsStore) close() error {
