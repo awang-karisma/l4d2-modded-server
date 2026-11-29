@@ -401,7 +401,19 @@ th, td { padding: .55rem .65rem; text-align: right; }
 thead th { background: var(--panel); color: var(--muted); font-size: .76rem; font-weight: 600; white-space: nowrap; }
 tbody tr { border-top: 1px solid var(--rule); }
 tbody td { font-family: var(--data); font-size: .8rem; }
-#rankings-table th:first-child, #rankings-table th:nth-child(2), #rankings-table td:nth-child(2) { text-align: left; }
+#rankings-table thead tr:first-child th:first-child,
+#rankings-table thead tr:first-child th:nth-child(2),
+#rankings-table tbody th,
+#rankings-table td:nth-child(2) { text-align: left; }
+#rankings-table thead th[scope="colgroup"] {
+  text-align: center;
+  font-size: .7rem;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--amber-light);
+  border-bottom: 1px solid var(--rule);
+}
+#rankings-table colgroup.rank-colgroup { border-left: 1px solid var(--edge); }
 #rankings-table tbody th { font-weight: 400; color: var(--muted); }
 #rankings-table tbody td:nth-child(2) { min-width: 9rem; max-width: 18rem; font: 600 .93rem/1.25 var(--body); overflow-wrap: anywhere; }
 tbody td small { display: block; color: var(--muted); font: .69rem/1.4 var(--data); }

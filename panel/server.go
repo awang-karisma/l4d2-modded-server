@@ -96,7 +96,7 @@ func (c *console) flush() {
 		if !c.truncated && (strings.HasPrefix(line, cmdPrefix) || strings.HasPrefix(line, plyPrefix)) && c.child != nil && c.child.commands != nil {
 			c.child.commands.receive(line)
 		}
-	} else if strings.HasPrefix(line, statsPrefix) {
+	} else if strings.HasPrefix(line, statsPrefixV2) {
 		if c.truncated {
 			c.stats.dropped.Add(1)
 		} else {

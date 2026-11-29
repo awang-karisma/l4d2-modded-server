@@ -77,11 +77,11 @@ func TestProcessStatsAndMap(t *testing.T) {
 	for fd in 0 1 2; do
 	  [ -t "$fd" ] || { printf 'fixture fd %s is not a terminal\n' "$fd" >&2; exit 2; }
 	done
-	printf 'online\n[L4D2STATS/1] special 76561197960265729 416461 1\n'
+	printf 'online\n[L4D2STATS/2] flush 1 76561197960265729 416461 0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\n'
 	while IFS= read -r line; do
 	  printf 'fixture received: %s\n' "$line"
 	  if [ "$line" = 'quit' ]; then
-	    printf '[L4D2STATS/1] finale 76561197960265729 - 0'
+	    printf '[L4D2STATS/2] flush 1 76561197960265729 - 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1'
 	    exit 0
 	  fi
 	done
@@ -102,7 +102,7 @@ func TestProcessStatsAndMap(t *testing.T) {
 		t.Fatal(err)
 	}
 	logs := game.logs.snapshot()
-	if !slices.Contains(logs, "fixture received: changelevel c1m1_hotel") || !slices.Contains(logs, "fixture received: quit") || slices.Contains(logs, "changelevel c1m1_hotel") || slices.Contains(logs, "quit") || strings.Contains(strings.Join(logs, "\n"), statsPrefix) {
+	if !slices.Contains(logs, "fixture received: changelevel c1m1_hotel") || !slices.Contains(logs, "fixture received: quit") || slices.Contains(logs, "changelevel c1m1_hotel") || slices.Contains(logs, "quit") || strings.Contains(strings.Join(logs, "\n"), statsPrefixV2) {
 		t.Fatalf("unexpected console lines: %q", logs)
 	}
 	if status, _ := game.status(); status.State != "stopped" || status.PID != 0 {
@@ -117,7 +117,7 @@ func TestProcessStatsAndMap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := []rankedPlayer{{Rank: 1, Name: "Ada", SteamID: "76561197960265729", Points: 31, Headshots: 1, Special: 1, Campaigns: 1}}
+	expected := []rankedPlayer{{Rank: 1, Name: "Ada", SteamID: "76561197960265729", Points: 31, Headshots: 1, Special: 1, Smoker: 1, Campaigns: 1}}
 	if !reflect.DeepEqual(players, expected) {
 		t.Fatalf("got %+v, want %+v", players, expected)
 	}
@@ -126,10 +126,10 @@ func TestProcessStatsAndMap(t *testing.T) {
 func TestStatsValidationAndConsoleBounds(t *testing.T) {
 	stats := &statsStore{queue: make(chan statEvent, 1)}
 	out := &console{logs: &logRing{}, stats: stats}
-	_, _ = io.WriteString(out, statsPrefix+" common 76561197960265729 c3")
-	_, _ = io.WriteString(out, "a9 1\r\n"+statsPrefix+" seen 76561197960265729 - 0\n") // The queue is full.
-	_, _ = io.WriteString(out, statsPrefix+" seen 76561197960265729 - 1\n")            // Only kills can set the flag.
-	_, _ = io.WriteString(out, statsPrefix+" "+strings.Repeat("x", lineLimit*2)+"\n")
+	_, _ = io.WriteString(out, statsPrefixV2+" flush 1 76561197960265729 c3")
+	_, _ = io.WriteString(out, "a9 1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\r\n"+statsPrefixV2+" seen 1 76561197960265729 -\n") // The queue is full.
+	_, _ = io.WriteString(out, statsPrefixV2+" seen 1 76561197960265729 - 1\n")                                              // Trailing flag is invalid.
+	_, _ = io.WriteString(out, statsPrefixV2+" "+strings.Repeat("x", lineLimit*2)+"\n")
 	_, _ = io.WriteString(out, strings.Repeat("x", lineLimit*2)+"\nfollowing line\n")
 	if got := stats.dropped.Load(); got != 3 {
 		t.Fatalf("dropped: %d", got)

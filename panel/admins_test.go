@@ -145,7 +145,7 @@ func TestStatsLastSeenMigrationAndAdminsCRUD(t *testing.T) {
 	}
 
 	// Verify last_seen migration and new batch updates last_seen.
-	stats.offer("[L4D2STATS/1] seen 76561197960265750 426f62 0") // Bob
+	stats.offer("[L4D2STATS/2] seen 1 76561197960265750 426f62") // Bob
 	if err := stats.close(); err != nil {
 		t.Fatal(err)
 	}
@@ -337,8 +337,8 @@ func TestAdminsHTTPEndpoints(t *testing.T) {
 	}
 	defer stats.close()
 
-	stats.offer("[L4D2STATS/1] seen 76561197960265750 426f62 0") // Bob -> STEAM_1:0:11
-	stats.offer("[L4D2STATS/1] seen 76561197960265772 416461 0") // Ada -> STEAM_1:0:22
+	stats.offer("[L4D2STATS/2] seen 1 76561197960265750 426f62") // Bob -> STEAM_1:0:11
+	stats.offer("[L4D2STATS/2] seen 1 76561197960265772 416461") // Ada -> STEAM_1:0:22
 	// Wait briefly for batch flush.
 	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		h, err := stats.playerHistory(t.Context())

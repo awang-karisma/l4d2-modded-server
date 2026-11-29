@@ -196,7 +196,12 @@ You can also manage admins directly in the dashboard under **Config** → **Sour
 The dashboard includes a self-contained SQLite leaderboard stored at `/data/rankings.db` (WAL mode, persisted in the `l4d2_data` Docker volume). It uses a custom thin plugin (`plugins/l4d2_panel_bridge.sp`) and does **not** import legacy external MySQL stats schemas (such as `Jackzmc/l4d2-stats-plugin` or `l4d2_simpleplayerstats`).
 
 - **SourceMod compilation:** During `docker build`, when `INSTALL_SOURCEMOD=true`, `l4d2_panel_bridge.sp` is compiled with SourceMod's bundled `spcomp64` (or `spcomp`) into `/server/left4dead2/addons/sourcemod/plugins/l4d2_panel_bridge.smx`.
-- **Transport:** The plugin performs no SQL, extensions, or network I/O; it emits `[L4D2STATS/1] <event> <steam64> <hex-utf8-name> <0|1>` lines via `PrintToServer`. The Go supervisor filters those lines out of the dashboard log view and writes batches asynchronously from a bounded `2048`-event queue (`dropped_events` is reported if the queue ever overflows).
+- **Transport:** The plugin performs no SQL, extensions, or network I/O. It buffers player counters and emits only these `PrintToServer` lines:
+  - `[L4D2STATS/2] mapstart <session> <hex-utf8-map>`
+  - `[L4D2STATS/2] seen <session> <steam64> <hex-utf8-name>` (no flag)
+  - `[L4D2STATS/2] flush <session> <steam64> <hex-utf8-name> <values>`, where `values` contains 19 comma-separated counters in order: common, headshots, smoker, boomer, hunter, spitter, jockey, charger, tank, witch, medkits, pills, adrenaline, defibs, incaps, deaths, friendly-fire damage, revives, and finales. Witch kills have their own field.
+  - An unavailable player name is represented by `-`. Neither the v1 format nor v2 per-event formats are accepted. Existing stored database data remains intact, and database migrations are retained.
+  - The Go supervisor filters stats lines out of the dashboard log view and writes batches asynchronously from a bounded `2048`-event queue (`dropped_events` is reported if the queue ever overflows).
 - **Tracked events & point rules:**
   - `seen` (authorized non-bot player): upserts player record, latest UTF-8 display name, and `last_seen` timestamp (`0` pts)
   - `common` (`infected_death` by an authenticated human survivor): `+1` pt (`+1` headshot bonus)
@@ -207,7 +212,7 @@ The dashboard includes a self-contained SQLite leaderboard stored at `/data/rank
   - Only authenticated non-bot players with a valid SteamID64 are scored (bots and `ledge_hang` pull-ups are excluded).
   - `witch_killed` does not emit a headshot field in L4D2 game events, so headshot bonuses apply only to `infected_death` and `player_death`.
   - No per-weapon breakdown or RCON-based stat queries are implemented.
-- **Bridge metadata:** `l4d2_panel_bridge.sp` (`v1.2.1`) also includes SteamID64 on `sm_panel_players` for authorized human players.
+- **Bridge metadata:** `l4d2_panel_bridge.sp` (`v1.4.0`) also includes SteamID64 on `sm_panel_players` for authorized human players.
 
 ## Pinning Versions
 

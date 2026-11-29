@@ -21,7 +21,6 @@ import (
 )
 
 const (
-	statsPrefix   = "[L4D2STATS/1]"
 	statsPrefixV2 = "[L4D2STATS/2]"
 	queueSize     = 2048
 	batchSize     = 128
@@ -30,13 +29,31 @@ const (
 )
 
 type statEvent struct {
-	id                                                uint64
-	name                                              string
-	points, common, special, headshot, revive, finale int
-	sessionCounter                                    int
-	mapName                                           string
-	hasSession                                        bool
-	isMapStart                                        bool
+	id             uint64
+	name           string
+	points         int
+	common         int
+	headshot       int
+	smoker         int
+	boomer         int
+	hunter         int
+	spitter        int
+	jockey         int
+	charger        int
+	tank           int
+	witch          int
+	medkits        int
+	pills          int
+	adrenaline     int
+	defibs         int
+	incaps         int
+	deaths         int
+	ffDamage       int
+	revive         int
+	finale         int
+	sessionCounter int
+	mapName        string
+	isMapStart     bool
 }
 
 func decodeHexName(raw string) (string, bool) {
@@ -54,80 +71,126 @@ func decodeHexName(raw string) (string, bool) {
 	return string(decoded[:size]), true
 }
 
-func parseStatFields(kind, id, name, flag string) (statEvent, bool) {
-	var event statEvent
-	if (flag != "0" && flag != "1") || len(id) != 17 || id[0] != '7' {
-		return event, false
+func parseSteam64(id string) (uint64, bool) {
+	if len(id) != 17 || id[0] != '7' {
+		return 0, false
 	}
 	n, err := strconv.ParseUint(id, 10, 64)
 	if err != nil || n <= steam64Base || n > steam64Base+maxAccountID {
-		return event, false
+		return 0, false
 	}
-	event.id = n
+	return n, true
+}
+
+func parseFlush(counter int, rest string) (statEvent, bool) {
+	id, rest, ok := strings.Cut(rest, " ")
+	if !ok {
+		return statEvent{}, false
+	}
+	steamID, ok := parseSteam64(id)
+	if !ok {
+		return statEvent{}, false
+	}
+	name, csvStr, ok := strings.Cut(rest, " ")
+	if !ok {
+		return statEvent{}, false
+	}
 	decodedName, ok := decodeHexName(name)
 	if !ok {
-		return event, false
+		return statEvent{}, false
 	}
-	event.name = decodedName
-	switch kind {
-	case "seen":
-	case "common":
-		event.common, event.points = 1, 1
-	case "special":
-		event.special, event.points = 1, 5
-	case "revive":
-		event.revive, event.points = 1, 5
-	case "finale":
-		event.finale, event.points = 1, 25
-	default:
-		return event, false
+	parts := strings.Split(csvStr, ",")
+	if len(parts) != 19 {
+		return statEvent{}, false
 	}
-	if flag == "1" {
-		if event.common+event.special == 0 {
-			return event, false
+	var vals [19]int
+	for i, part := range parts {
+		v, err := strconv.Atoi(part)
+		if err != nil || v < 0 {
+			return statEvent{}, false
 		}
-		event.headshot = 1
-		event.points++
+		vals[i] = v
 	}
-	return event, true
+	special := vals[2] + vals[3] + vals[4] + vals[5] + vals[6] + vals[7] + vals[8] + vals[9]
+	points := vals[0]*1 + vals[1]*1 + special*5 + vals[17]*5 + vals[18]*25
+	return statEvent{
+		id:             steamID,
+		name:           decodedName,
+		points:         points,
+		common:         vals[0],
+		headshot:       vals[1],
+		smoker:         vals[2],
+		boomer:         vals[3],
+		hunter:         vals[4],
+		spitter:        vals[5],
+		jockey:         vals[6],
+		charger:        vals[7],
+		tank:           vals[8],
+		witch:          vals[9],
+		medkits:        vals[10],
+		pills:          vals[11],
+		adrenaline:     vals[12],
+		defibs:         vals[13],
+		incaps:         vals[14],
+		deaths:         vals[15],
+		ffDamage:       vals[16],
+		revive:         vals[17],
+		finale:         vals[18],
+		sessionCounter: counter,
+	}, true
 }
 
 func parseStat(line string) (statEvent, bool) {
-	if rest, ok := strings.CutPrefix(line, statsPrefix+" "); ok {
-		kind, rest, _ := strings.Cut(rest, " ")
-		id, rest, _ := strings.Cut(rest, " ")
-		name, flag, _ := strings.Cut(rest, " ")
-		return parseStatFields(kind, id, name, flag)
+	rest, ok := strings.CutPrefix(line, statsPrefixV2+" ")
+	if !ok {
+		return statEvent{}, false
 	}
-	if rest, ok := strings.CutPrefix(line, statsPrefixV2+" "); ok {
-		kind, rest, _ := strings.Cut(rest, " ")
-		counterStr, rest, _ := strings.Cut(rest, " ")
-		counter, err := strconv.Atoi(counterStr)
-		if err != nil || counter < 0 {
+	kind, rest, ok := strings.Cut(rest, " ")
+	if !ok {
+		return statEvent{}, false
+	}
+	counterStr, rest, ok := strings.Cut(rest, " ")
+	if !ok {
+		return statEvent{}, false
+	}
+	counter, err := strconv.Atoi(counterStr)
+	if err != nil || counter < 0 {
+		return statEvent{}, false
+	}
+	switch kind {
+	case "mapstart":
+		mapName, ok := decodeHexName(rest)
+		if !ok || mapName == "" {
 			return statEvent{}, false
 		}
-		if kind == "mapstart" {
-			mapName, ok := decodeHexName(rest)
-			if !ok || mapName == "" {
-				return statEvent{}, false
-			}
-			return statEvent{
-				sessionCounter: counter,
-				mapName:        mapName,
-				isMapStart:     true,
-			}, true
-		}
-		id, rest, _ := strings.Cut(rest, " ")
-		name, flag, _ := strings.Cut(rest, " ")
-		event, ok := parseStatFields(kind, id, name, flag)
+		return statEvent{
+			sessionCounter: counter,
+			mapName:        mapName,
+			isMapStart:     true,
+		}, true
+	case "flush":
+		return parseFlush(counter, rest)
+	case "seen":
+		id, hexName, ok := strings.Cut(rest, " ")
 		if !ok {
 			return statEvent{}, false
 		}
-		event.sessionCounter = counter
-		event.hasSession = true
-		return event, true
+		steamID, ok := parseSteam64(id)
+		if !ok {
+			return statEvent{}, false
+		}
+		name, ok := decodeHexName(hexName)
+		if !ok {
+			return statEvent{}, false
+		}
+		return statEvent{
+			id:             steamID,
+			name:           name,
+			sessionCounter: counter,
+		}, true
+	default:
+		return statEvent{}, false
 	}
-	return statEvent{}, false
 }
 
 type sessionKey struct {
@@ -194,7 +257,22 @@ func openStats(path string) (*statsStore, error) {
 		points INTEGER NOT NULL, common_kills INTEGER NOT NULL,
 		special_kills INTEGER NOT NULL, headshots INTEGER NOT NULL,
 		revives INTEGER NOT NULL, campaigns INTEGER NOT NULL,
-		last_seen INTEGER NOT NULL DEFAULT 0
+		last_seen INTEGER NOT NULL DEFAULT 0,
+		smoker_kills INTEGER NOT NULL DEFAULT 0,
+		boomer_kills INTEGER NOT NULL DEFAULT 0,
+		hunter_kills INTEGER NOT NULL DEFAULT 0,
+		spitter_kills INTEGER NOT NULL DEFAULT 0,
+		jockey_kills INTEGER NOT NULL DEFAULT 0,
+		charger_kills INTEGER NOT NULL DEFAULT 0,
+		tank_kills INTEGER NOT NULL DEFAULT 0,
+		witch_kills INTEGER NOT NULL DEFAULT 0,
+		medkits INTEGER NOT NULL DEFAULT 0,
+		pills INTEGER NOT NULL DEFAULT 0,
+		adrenaline INTEGER NOT NULL DEFAULT 0,
+		defibs INTEGER NOT NULL DEFAULT 0,
+		incaps INTEGER NOT NULL DEFAULT 0,
+		deaths INTEGER NOT NULL DEFAULT 0,
+		ff_damage INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX IF NOT EXISTS players_rank ON players (points DESC, steam_id ASC);
 	CREATE TABLE IF NOT EXISTS sm_admins (
@@ -232,7 +310,22 @@ func openStats(path string) (*statsStore, error) {
 		headshots      INTEGER NOT NULL DEFAULT 0,
 		revives        INTEGER NOT NULL DEFAULT 0,
 		finales        INTEGER NOT NULL DEFAULT 0,
-		name           TEXT NOT NULL DEFAULT ''
+		name           TEXT NOT NULL DEFAULT '',
+		smoker_kills   INTEGER NOT NULL DEFAULT 0,
+		boomer_kills   INTEGER NOT NULL DEFAULT 0,
+		hunter_kills   INTEGER NOT NULL DEFAULT 0,
+		spitter_kills  INTEGER NOT NULL DEFAULT 0,
+		jockey_kills   INTEGER NOT NULL DEFAULT 0,
+		charger_kills  INTEGER NOT NULL DEFAULT 0,
+		tank_kills     INTEGER NOT NULL DEFAULT 0,
+		witch_kills    INTEGER NOT NULL DEFAULT 0,
+		medkits        INTEGER NOT NULL DEFAULT 0,
+		pills          INTEGER NOT NULL DEFAULT 0,
+		adrenaline     INTEGER NOT NULL DEFAULT 0,
+		defibs         INTEGER NOT NULL DEFAULT 0,
+		incaps         INTEGER NOT NULL DEFAULT 0,
+		deaths         INTEGER NOT NULL DEFAULT 0,
+		ff_damage      INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX IF NOT EXISTS idx_sessions_steam ON player_sessions(steam_id, ended_at DESC);
 	CREATE INDEX IF NOT EXISTS idx_sessions_map ON player_sessions(map_id);`); err != nil {
@@ -265,6 +358,29 @@ func openStats(path string) (*statsStore, error) {
 		if _, err := db.Exec(`ALTER TABLE players ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0`); err != nil {
 			db.Close()
 			return nil, err
+		}
+	}
+	newStatCols := []string{
+		"smoker_kills", "boomer_kills", "hunter_kills", "spitter_kills",
+		"jockey_kills", "charger_kills", "tank_kills", "witch_kills",
+		"medkits", "pills", "adrenaline", "defibs",
+		"incaps", "deaths", "ff_damage",
+	}
+	for _, table := range []string{"players", "player_sessions"} {
+		hasCol, err := tableHasColumn(db, table, "smoker_kills")
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
+		if !hasCol {
+			var b strings.Builder
+			for _, col := range newStatCols {
+				fmt.Fprintf(&b, "ALTER TABLE %s ADD COLUMN %s INTEGER NOT NULL DEFAULT 0;\n", table, col)
+			}
+			if _, err := db.Exec(b.String()); err != nil {
+				db.Close()
+				return nil, err
+			}
 		}
 	}
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS players_history ON players (last_seen DESC, points DESC, steam_id ASC);`); err != nil {
@@ -374,8 +490,10 @@ func (s *statsStore) writeBatch(batch []statEvent) error {
 	defer tx.Rollback()
 	now := time.Now().Unix()
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO players
-		(steam_id, name, points, common_kills, special_kills, headshots, revives, campaigns, last_seen)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		(steam_id, name, points, common_kills, special_kills, headshots, revives, campaigns, last_seen,
+		smoker_kills, boomer_kills, hunter_kills, spitter_kills, jockey_kills, charger_kills, tank_kills, witch_kills,
+		medkits, pills, adrenaline, defibs, incaps, deaths, ff_damage)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(steam_id) DO UPDATE SET
 		name = coalesce(nullif(excluded.name, ''), players.name),
 		points = players.points + excluded.points,
@@ -384,17 +502,35 @@ func (s *statsStore) writeBatch(batch []statEvent) error {
 		headshots = players.headshots + excluded.headshots,
 		revives = players.revives + excluded.revives,
 		campaigns = players.campaigns + excluded.campaigns,
-		last_seen = max(players.last_seen, excluded.last_seen)`)
+		last_seen = max(players.last_seen, excluded.last_seen),
+		smoker_kills = players.smoker_kills + excluded.smoker_kills,
+		boomer_kills = players.boomer_kills + excluded.boomer_kills,
+		hunter_kills = players.hunter_kills + excluded.hunter_kills,
+		spitter_kills = players.spitter_kills + excluded.spitter_kills,
+		jockey_kills = players.jockey_kills + excluded.jockey_kills,
+		charger_kills = players.charger_kills + excluded.charger_kills,
+		tank_kills = players.tank_kills + excluded.tank_kills,
+		witch_kills = players.witch_kills + excluded.witch_kills,
+		medkits = players.medkits + excluded.medkits,
+		pills = players.pills + excluded.pills,
+		adrenaline = players.adrenaline + excluded.adrenaline,
+		defibs = players.defibs + excluded.defibs,
+		incaps = players.incaps + excluded.incaps,
+		deaths = players.deaths + excluded.deaths,
+		ff_damage = players.ff_damage + excluded.ff_damage`)
 	if err != nil {
 		return err
 	}
 	for _, event := range batch {
-		if _, err := stmt.ExecContext(ctx, event.id, event.name, event.points, event.common, event.special, event.headshot, event.revive, event.finale, now); err != nil {
+		specialKills := event.smoker + event.boomer + event.hunter + event.spitter + event.jockey + event.charger + event.tank + event.witch
+		if _, err := stmt.ExecContext(ctx,
+			event.id, event.name, event.points, event.common, specialKills, event.headshot, event.revive, event.finale, now,
+			event.smoker, event.boomer, event.hunter, event.spitter, event.jockey, event.charger, event.tank, event.witch,
+			event.medkits, event.pills, event.adrenaline, event.defibs, event.incaps, event.deaths, event.ffDamage,
+		); err != nil {
 			return err
 		}
-		if !event.hasSession {
-			continue
-		}
+
 		s.sessionMu.Lock()
 		mapName := s.mapSessions[event.sessionCounter]
 		key := sessionKey{counter: event.sessionCounter, steamID: event.id}
@@ -410,9 +546,13 @@ func (s *statsStore) writeBatch(batch []statEvent) error {
 				return err
 			}
 			res, err := tx.ExecContext(ctx, `INSERT INTO player_sessions
-				(steam_id, map_id, map_name, started_at, ended_at, points, common_kills, special_kills, headshots, revives, finales, name)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				event.id, mapID, mapName, now, now, event.points, event.common, event.special, event.headshot, event.revive, event.finale, event.name)
+				(steam_id, map_id, map_name, started_at, ended_at, points, common_kills, special_kills, headshots, revives, finales, name,
+				smoker_kills, boomer_kills, hunter_kills, spitter_kills, jockey_kills, charger_kills, tank_kills, witch_kills,
+				medkits, pills, adrenaline, defibs, incaps, deaths, ff_damage)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				event.id, mapID, mapName, now, now, event.points, event.common, specialKills, event.headshot, event.revive, event.finale, event.name,
+				event.smoker, event.boomer, event.hunter, event.spitter, event.jockey, event.charger, event.tank, event.witch,
+				event.medkits, event.pills, event.adrenaline, event.defibs, event.incaps, event.deaths, event.ffDamage)
 			if err != nil {
 				return err
 			}
@@ -432,9 +572,26 @@ func (s *statsStore) writeBatch(batch []statEvent) error {
 				headshots = headshots + ?,
 				revives = revives + ?,
 				finales = finales + ?,
-				name = coalesce(nullif(?, ''), name)
+				name = coalesce(nullif(?, ''), name),
+				smoker_kills = smoker_kills + ?,
+				boomer_kills = boomer_kills + ?,
+				hunter_kills = hunter_kills + ?,
+				spitter_kills = spitter_kills + ?,
+				jockey_kills = jockey_kills + ?,
+				charger_kills = charger_kills + ?,
+				tank_kills = tank_kills + ?,
+				witch_kills = witch_kills + ?,
+				medkits = medkits + ?,
+				pills = pills + ?,
+				adrenaline = adrenaline + ?,
+				defibs = defibs + ?,
+				incaps = incaps + ?,
+				deaths = deaths + ?,
+				ff_damage = ff_damage + ?
 				WHERE id = ?`,
-				now, event.points, event.common, event.special, event.headshot, event.revive, event.finale, event.name, sessionID); err != nil {
+				now, event.points, event.common, specialKills, event.headshot, event.revive, event.finale, event.name,
+				event.smoker, event.boomer, event.hunter, event.spitter, event.jockey, event.charger, event.tank, event.witch,
+				event.medkits, event.pills, event.adrenaline, event.defibs, event.incaps, event.deaths, event.ffDamage, sessionID); err != nil {
 				return err
 			}
 		}
@@ -452,34 +609,59 @@ func (s *statsStore) close() error {
 }
 
 type rankedPlayer struct {
-	Rank      int    `json:"rank"`
-	SteamID   string `json:"steam_id"`
-	Name      string `json:"name"`
-	Points    int64  `json:"points"`
-	Common    int64  `json:"common_kills"`
-	Special   int64  `json:"special_kills"`
-	Headshots int64  `json:"headshots"`
-	Revives   int64  `json:"revives"`
-	Campaigns int64  `json:"campaigns"`
+	Rank       int    `json:"rank"`
+	SteamID    string `json:"steam_id"`
+	Name       string `json:"name"`
+	Points     int64  `json:"points"`
+	Common     int64  `json:"common_kills"`
+	Special    int64  `json:"special_kills"`
+	Headshots  int64  `json:"headshots"`
+	Revives    int64  `json:"revives"`
+	Campaigns  int64  `json:"campaigns"`
+	Smoker     int64  `json:"smoker_kills"`
+	Boomer     int64  `json:"boomer_kills"`
+	Hunter     int64  `json:"hunter_kills"`
+	Spitter    int64  `json:"spitter_kills"`
+	Jockey     int64  `json:"jockey_kills"`
+	Charger    int64  `json:"charger_kills"`
+	Tank       int64  `json:"tank_kills"`
+	Witch      int64  `json:"witch_kills"`
+	Medkits    int64  `json:"medkits"`
+	Pills      int64  `json:"pills"`
+	Adrenaline int64  `json:"adrenaline"`
+	Defibs     int64  `json:"defibs"`
+	Incaps     int64  `json:"incaps"`
+	Deaths     int64  `json:"deaths"`
+	FFDamage   int64  `json:"ff_damage"`
 }
 
-func (s *statsStore) rankings(ctx context.Context) ([]rankedPlayer, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT steam_id, name, points, common_kills,
-		special_kills, headshots, revives, campaigns FROM players
-		ORDER BY points DESC, steam_id ASC LIMIT 100`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+func scanRankedPlayers(rows *sql.Rows) ([]rankedPlayer, error) {
 	players := make([]rankedPlayer, 0, 100)
 	for rows.Next() {
 		p := rankedPlayer{Rank: len(players) + 1}
-		if err := rows.Scan(&p.SteamID, &p.Name, &p.Points, &p.Common, &p.Special, &p.Headshots, &p.Revives, &p.Campaigns); err != nil {
+		if err := rows.Scan(
+			&p.SteamID, &p.Name, &p.Points, &p.Common, &p.Special, &p.Headshots, &p.Revives, &p.Campaigns,
+			&p.Smoker, &p.Boomer, &p.Hunter, &p.Spitter, &p.Jockey, &p.Charger, &p.Tank, &p.Witch,
+			&p.Medkits, &p.Pills, &p.Adrenaline, &p.Defibs, &p.Incaps, &p.Deaths, &p.FFDamage,
+		); err != nil {
 			return nil, err
 		}
 		players = append(players, p)
 	}
 	return players, rows.Err()
+}
+
+func (s *statsStore) rankings(ctx context.Context) ([]rankedPlayer, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT steam_id, name, points, common_kills,
+		special_kills, headshots, revives, campaigns,
+		smoker_kills, boomer_kills, hunter_kills, spitter_kills, jockey_kills, charger_kills, tank_kills, witch_kills,
+		medkits, pills, adrenaline, defibs, incaps, deaths, ff_damage FROM players
+		ORDER BY points DESC, steam_id ASC LIMIT 100`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanRankedPlayers(rows)
 }
 
 type historyPlayer struct {
@@ -523,6 +705,21 @@ type serverTotals struct {
 	TotalHeadshots    int64  `json:"total_headshots"`
 	TotalRevives      int64  `json:"total_revives"`
 	TotalCampaigns    int64  `json:"total_campaigns"`
+	TotalSmokerKills  int64  `json:"total_smoker_kills"`
+	TotalBoomerKills  int64  `json:"total_boomer_kills"`
+	TotalHunterKills  int64  `json:"total_hunter_kills"`
+	TotalSpitterKills int64  `json:"total_spitter_kills"`
+	TotalJockeyKills  int64  `json:"total_jockey_kills"`
+	TotalChargerKills int64  `json:"total_charger_kills"`
+	TotalTankKills    int64  `json:"total_tank_kills"`
+	TotalWitchKills   int64  `json:"total_witch_kills"`
+	TotalMedkits      int64  `json:"total_medkits"`
+	TotalPills        int64  `json:"total_pills"`
+	TotalAdrenaline   int64  `json:"total_adrenaline"`
+	TotalDefibs       int64  `json:"total_defibs"`
+	TotalIncaps       int64  `json:"total_incaps"`
+	TotalDeaths       int64  `json:"total_deaths"`
+	TotalFFDamage     int64  `json:"total_ff_damage"`
 	DroppedEvents     uint64 `json:"dropped_events"`
 }
 
@@ -543,7 +740,22 @@ func (s *statsStore) serverTotals(ctx context.Context) (serverTotals, error) {
 			COALESCE(SUM(special_kills), 0),
 			COALESCE(SUM(headshots), 0),
 			COALESCE(SUM(revives), 0),
-			COALESCE(SUM(campaigns), 0)
+			COALESCE(SUM(campaigns), 0),
+			COALESCE(SUM(smoker_kills), 0),
+			COALESCE(SUM(boomer_kills), 0),
+			COALESCE(SUM(hunter_kills), 0),
+			COALESCE(SUM(spitter_kills), 0),
+			COALESCE(SUM(jockey_kills), 0),
+			COALESCE(SUM(charger_kills), 0),
+			COALESCE(SUM(tank_kills), 0),
+			COALESCE(SUM(witch_kills), 0),
+			COALESCE(SUM(medkits), 0),
+			COALESCE(SUM(pills), 0),
+			COALESCE(SUM(adrenaline), 0),
+			COALESCE(SUM(defibs), 0),
+			COALESCE(SUM(incaps), 0),
+			COALESCE(SUM(deaths), 0),
+			COALESCE(SUM(ff_damage), 0)
 		FROM players`,
 		now-86400,
 		now-7*86400,
@@ -557,6 +769,21 @@ func (s *statsStore) serverTotals(ctx context.Context) (serverTotals, error) {
 		&out.TotalHeadshots,
 		&out.TotalRevives,
 		&out.TotalCampaigns,
+		&out.TotalSmokerKills,
+		&out.TotalBoomerKills,
+		&out.TotalHunterKills,
+		&out.TotalSpitterKills,
+		&out.TotalJockeyKills,
+		&out.TotalChargerKills,
+		&out.TotalTankKills,
+		&out.TotalWitchKills,
+		&out.TotalMedkits,
+		&out.TotalPills,
+		&out.TotalAdrenaline,
+		&out.TotalDefibs,
+		&out.TotalIncaps,
+		&out.TotalDeaths,
+		&out.TotalFFDamage,
 	)
 	if err != nil {
 		return serverTotals{Available: false}, err
@@ -627,7 +854,22 @@ func (s *statsStore) filteredRankings(ctx context.Context, campaignID int64, map
 			SUM(ps.special_kills) AS special_kills,
 			SUM(ps.headshots) AS headshots,
 			SUM(ps.revives) AS revives,
-			SUM(ps.finales) AS campaigns
+			SUM(ps.finales) AS campaigns,
+			SUM(ps.smoker_kills) AS smoker_kills,
+			SUM(ps.boomer_kills) AS boomer_kills,
+			SUM(ps.hunter_kills) AS hunter_kills,
+			SUM(ps.spitter_kills) AS spitter_kills,
+			SUM(ps.jockey_kills) AS jockey_kills,
+			SUM(ps.charger_kills) AS charger_kills,
+			SUM(ps.tank_kills) AS tank_kills,
+			SUM(ps.witch_kills) AS witch_kills,
+			SUM(ps.medkits) AS medkits,
+			SUM(ps.pills) AS pills,
+			SUM(ps.adrenaline) AS adrenaline,
+			SUM(ps.defibs) AS defibs,
+			SUM(ps.incaps) AS incaps,
+			SUM(ps.deaths) AS deaths,
+			SUM(ps.ff_damage) AS ff_damage
 			FROM player_sessions ps
 			WHERE ps.map_name = ?
 			GROUP BY ps.steam_id
@@ -642,7 +884,22 @@ func (s *statsStore) filteredRankings(ctx context.Context, campaignID int64, map
 			SUM(ps.special_kills) AS special_kills,
 			SUM(ps.headshots) AS headshots,
 			SUM(ps.revives) AS revives,
-			SUM(ps.finales) AS campaigns
+			SUM(ps.finales) AS campaigns,
+			SUM(ps.smoker_kills) AS smoker_kills,
+			SUM(ps.boomer_kills) AS boomer_kills,
+			SUM(ps.hunter_kills) AS hunter_kills,
+			SUM(ps.spitter_kills) AS spitter_kills,
+			SUM(ps.jockey_kills) AS jockey_kills,
+			SUM(ps.charger_kills) AS charger_kills,
+			SUM(ps.tank_kills) AS tank_kills,
+			SUM(ps.witch_kills) AS witch_kills,
+			SUM(ps.medkits) AS medkits,
+			SUM(ps.pills) AS pills,
+			SUM(ps.adrenaline) AS adrenaline,
+			SUM(ps.defibs) AS defibs,
+			SUM(ps.incaps) AS incaps,
+			SUM(ps.deaths) AS deaths,
+			SUM(ps.ff_damage) AS ff_damage
 			FROM player_sessions ps
 			JOIN campaign_maps cm ON ps.map_id = cm.id
 			WHERE cm.campaign_id = ?
@@ -659,13 +916,5 @@ func (s *statsStore) filteredRankings(ctx context.Context, campaignID int64, map
 		return nil, err
 	}
 	defer rows.Close()
-	players := make([]rankedPlayer, 0, 100)
-	for rows.Next() {
-		p := rankedPlayer{Rank: len(players) + 1}
-		if err := rows.Scan(&p.SteamID, &p.Name, &p.Points, &p.Common, &p.Special, &p.Headshots, &p.Revives, &p.Campaigns); err != nil {
-			return nil, err
-		}
-		players = append(players, p)
-	}
-	return players, rows.Err()
+	return scanRankedPlayers(rows)
 }

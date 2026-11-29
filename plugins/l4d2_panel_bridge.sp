@@ -11,11 +11,36 @@ public Plugin myinfo =
 	name = "L4D2 Panel Bridge",
 	author = "karisma.id",
 	description = "Bridges Left 4 Dead 2 gameplay statistics, runtime configuration, dynamic command discovery, and player state to the panel supervisor",
-	version = "1.3.0",
+	version = "1.4.0",
 	url = "https://karisma.id"
 };
 
 static int g_iSessionCounter = 0;
+
+enum struct PlayerStats
+{
+	int common;
+	int headshots;
+	int smoker;
+	int boomer;
+	int hunter;
+	int spitter;
+	int jockey;
+	int charger;
+	int tank;
+	int witch;
+	int medkits;
+	int pills;
+	int adrenaline;
+	int defibs;
+	int incaps;
+	int deaths;
+	int ff_damage;
+	int revives;
+	int finales;
+}
+
+static PlayerStats g_Stats[MAXPLAYERS + 1];
 
 public void OnPluginStart()
 {
@@ -28,6 +53,14 @@ public void OnPluginStart()
 	HookEvent("witch_killed", Event_WitchKilled);
 	HookEvent("revive_success", Event_ReviveSuccess);
 	HookEvent("finale_win", Event_FinaleWin);
+	HookEvent("heal_success", Event_HealSuccess);
+	HookEvent("pills_used", Event_PillsUsed);
+	HookEvent("adrenaline_used", Event_AdrenalineUsed);
+	HookEvent("defibrillator_used", Event_DefibrillatorUsed);
+	HookEvent("player_incapacitated", Event_PlayerIncapacitated);
+	HookEvent("friendly_fire", Event_FriendlyFire);
+	HookEvent("player_entered_checkpoint", Event_PlayerEnteredCheckpoint);
+	CreateTimer(120.0, Timer_FlushAll, _, TIMER_REPEAT);
 }
 
 public void OnConfigsExecuted()
@@ -43,6 +76,17 @@ public void OnMapStart()
 	char hexMap[PLATFORM_MAX_PATH * 2 + 1];
 	HexEncodeString(map, hexMap, sizeof(hexMap));
 	PrintToServer("[L4D2STATS/2] mapstart %d %s", g_iSessionCounter, hexMap);
+}
+
+public void OnMapEnd()
+{
+	for (int client = 1; client <= MaxClients; client++)
+	{
+		if (IsClientInGame(client) && IsValidHumanClient(client))
+		{
+			FlushPlayerStats(client);
+		}
+	}
 }
 
 public Action Command_PanelConfig(int args)
@@ -404,6 +448,21 @@ static bool DecodeConfigValue(const char[] encoded, char[] value, int maxlen)
 	return true;
 }
 
+public void OnClientConnected(int client)
+{
+	PlayerStats empty;
+	g_Stats[client] = empty;
+}
+
+public void OnClientDisconnect(int client)
+{
+	if (client >= 1 && client <= MaxClients)
+	{
+		// Client may still be valid at this point
+		FlushPlayerStats(client);
+	}
+}
+
 public void OnClientAuthorized(int client, const char[] auth)
 {
 	if (client < 1 || client > MaxClients || !IsClientConnected(client) || IsFakeClient(client))
@@ -414,7 +473,7 @@ public void OnClientAuthorized(int client, const char[] auth)
 	{
 		return;
 	}
-	EmitStatEvent("seen", client, false);
+	EmitSeenEvent(client);
 }
 
 public void OnClientPostAdminCheck(int client)
@@ -423,7 +482,7 @@ public void OnClientPostAdminCheck(int client)
 	{
 		return;
 	}
-	EmitStatEvent("seen", client, false);
+	EmitSeenEvent(client);
 }
 
 public void Event_InfectedDeath(Event event, const char[] name, bool dontBroadcast)
@@ -433,26 +492,57 @@ public void Event_InfectedDeath(Event event, const char[] name, bool dontBroadca
 	{
 		return;
 	}
-	bool headshot = event.GetBool("headshot");
-	EmitStatEvent("common", attacker, headshot);
+	g_Stats[attacker].common++;
+	if (event.GetBool("headshot"))
+	{
+		g_Stats[attacker].headshots++;
+	}
 }
 
 public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast)
 {
 	int victim = GetClientOfUserId(event.GetInt("userid"));
-	if (victim < 1 || victim > MaxClients || !IsClientInGame(victim) || GetClientTeam(victim) != TEAM_INFECTED)
+	if (victim < 1 || victim > MaxClients || !IsClientInGame(victim))
 	{
 		return;
 	}
 
+	int victimTeam = GetClientTeam(victim);
+
+	// Survivor death tracking
+	if (victimTeam == TEAM_SURVIVOR && IsValidHumanClient(victim))
+	{
+		g_Stats[victim].deaths++;
+		return;
+	}
+
+	// SI kill tracking
+	if (victimTeam != TEAM_INFECTED)
+	{
+		return;
+	}
 	int attacker = GetClientOfUserId(event.GetInt("attacker"));
 	if (attacker == victim || !IsValidHumanSurvivor(attacker))
 	{
 		return;
 	}
 
-	bool headshot = event.GetBool("headshot");
-	EmitStatEvent("special", attacker, headshot);
+	// m_zombieClass: 1=smoker, 2=boomer, 3=hunter, 4=spitter, 5=jockey, 6=charger, 8=tank
+	int zombieClass = GetEntProp(victim, Prop_Send, "m_zombieClass");
+	switch (zombieClass)
+	{
+		case 1: g_Stats[attacker].smoker++;
+		case 2: g_Stats[attacker].boomer++;
+		case 3: g_Stats[attacker].hunter++;
+		case 4: g_Stats[attacker].spitter++;
+		case 5: g_Stats[attacker].jockey++;
+		case 6: g_Stats[attacker].charger++;
+		case 8: g_Stats[attacker].tank++;
+	}
+	if (event.GetBool("headshot"))
+	{
+		g_Stats[attacker].headshots++;
+	}
 }
 
 public void Event_WitchKilled(Event event, const char[] name, bool dontBroadcast)
@@ -462,7 +552,7 @@ public void Event_WitchKilled(Event event, const char[] name, bool dontBroadcast
 	{
 		return;
 	}
-	EmitStatEvent("special", killer, false);
+	g_Stats[killer].witch++;
 }
 
 public void Event_ReviveSuccess(Event event, const char[] name, bool dontBroadcast)
@@ -483,7 +573,7 @@ public void Event_ReviveSuccess(Event event, const char[] name, bool dontBroadca
 		return;
 	}
 
-	EmitStatEvent("revive", reviver, false);
+	g_Stats[reviver].revives++;
 }
 
 public void Event_FinaleWin(Event event, const char[] name, bool dontBroadcast)
@@ -492,9 +582,93 @@ public void Event_FinaleWin(Event event, const char[] name, bool dontBroadcast)
 	{
 		if (IsValidHumanSurvivor(client) && IsPlayerAlive(client))
 		{
-			EmitStatEvent("finale", client, false);
+			g_Stats[client].finales++;
+			FlushPlayerStats(client);
 		}
 	}
+}
+
+public void Event_HealSuccess(Event event, const char[] name, bool dontBroadcast)
+{
+	int healer = GetClientOfUserId(event.GetInt("userid"));
+	if (!IsValidHumanSurvivor(healer))
+	{
+		return;
+	}
+	g_Stats[healer].medkits++;
+}
+
+public void Event_PillsUsed(Event event, const char[] name, bool dontBroadcast)
+{
+	int user = GetClientOfUserId(event.GetInt("userid"));
+	if (!IsValidHumanSurvivor(user))
+	{
+		return;
+	}
+	g_Stats[user].pills++;
+}
+
+public void Event_AdrenalineUsed(Event event, const char[] name, bool dontBroadcast)
+{
+	int user = GetClientOfUserId(event.GetInt("userid"));
+	if (!IsValidHumanSurvivor(user))
+	{
+		return;
+	}
+	g_Stats[user].adrenaline++;
+}
+
+public void Event_DefibrillatorUsed(Event event, const char[] name, bool dontBroadcast)
+{
+	int user = GetClientOfUserId(event.GetInt("userid"));
+	if (!IsValidHumanSurvivor(user))
+	{
+		return;
+	}
+	g_Stats[user].defibs++;
+}
+
+public void Event_PlayerIncapacitated(Event event, const char[] name, bool dontBroadcast)
+{
+	int victim = GetClientOfUserId(event.GetInt("userid"));
+	if (!IsValidHumanSurvivor(victim))
+	{
+		return;
+	}
+	g_Stats[victim].incaps++;
+}
+
+public void Event_FriendlyFire(Event event, const char[] name, bool dontBroadcast)
+{
+	int attacker = GetClientOfUserId(event.GetInt("attacker"));
+	if (!IsValidHumanSurvivor(attacker))
+	{
+		return;
+	}
+	int damage = event.GetInt("damage");
+	g_Stats[attacker].ff_damage += damage;
+}
+
+public void Event_PlayerEnteredCheckpoint(Event event, const char[] name, bool dontBroadcast)
+{
+	int client = GetClientOfUserId(event.GetInt("userid"));
+	if (!IsValidHumanSurvivor(client))
+	{
+		return;
+	}
+	FlushPlayerStats(client);
+}
+
+public Action Timer_FlushAll(Handle timer)
+{
+	for (int client = 1; client <= MaxClients; client++)
+	{
+		if (IsClientInGame(client) && IsValidHumanClient(client))
+		{
+			FlushPlayerStats(client);
+		}
+	}
+	return Plugin_Continue;
 }
 
 static bool IsValidHumanClient(int client)
@@ -507,7 +681,7 @@ static bool IsValidHumanSurvivor(int client)
 	return (IsValidHumanClient(client) && GetClientTeam(client) == TEAM_SURVIVOR);
 }
 
-static void EmitStatEvent(const char[] kind, int client, bool headshot)
+static void EmitSeenEvent(int client)
 {
 	char steam64[32];
 	if (!GetClientAuthId(client, AuthId_SteamID64, steam64, sizeof(steam64), true))
@@ -530,8 +704,82 @@ static void EmitStatEvent(const char[] kind, int client, bool headshot)
 		HexEncodeUtf8Name(rawName, hexName, sizeof(hexName));
 	}
 
-	int flag = headshot ? 1 : 0;
-	PrintToServer("[L4D2STATS/2] %s %d %s %s %d", kind, g_iSessionCounter, steam64, hexName, flag);
+	PrintToServer("[L4D2STATS/2] seen %d %s %s", g_iSessionCounter, steam64, hexName);
+}
+
+static void FlushPlayerStats(int client)
+{
+	// Check if there's anything to flush
+	PlayerStats empty;
+	// Compare all fields - if all zero, skip
+	if (g_Stats[client].common == 0 && g_Stats[client].headshots == 0 &&
+		g_Stats[client].smoker == 0 && g_Stats[client].boomer == 0 &&
+		g_Stats[client].hunter == 0 && g_Stats[client].spitter == 0 &&
+		g_Stats[client].jockey == 0 && g_Stats[client].charger == 0 &&
+		g_Stats[client].tank == 0 && g_Stats[client].witch == 0 &&
+		g_Stats[client].medkits == 0 && g_Stats[client].pills == 0 &&
+		g_Stats[client].adrenaline == 0 && g_Stats[client].defibs == 0 &&
+		g_Stats[client].incaps == 0 && g_Stats[client].deaths == 0 &&
+		g_Stats[client].ff_damage == 0 && g_Stats[client].revives == 0 &&
+		g_Stats[client].finales == 0)
+	{
+		return;
+	}
+
+	// Need valid auth for stat recording
+	if (!IsClientConnected(client) || !IsClientAuthorized(client) || IsFakeClient(client))
+	{
+		g_Stats[client] = empty;
+		return;
+	}
+
+	char steam64[32];
+	if (!GetClientAuthId(client, AuthId_SteamID64, steam64, sizeof(steam64), true))
+	{
+		g_Stats[client] = empty;
+		return;
+	}
+	if (strlen(steam64) != 17 || steam64[0] != '7')
+	{
+		g_Stats[client] = empty;
+		return;
+	}
+
+	char rawName[MAX_NAME_LENGTH];
+	char hexName[MAX_NAME_LENGTH * 2 + 1];
+	if (!GetClientName(client, rawName, sizeof(rawName)) || rawName[0] == '\0')
+	{
+		strcopy(hexName, sizeof(hexName), "-");
+	}
+	else
+	{
+		HexEncodeUtf8Name(rawName, hexName, sizeof(hexName));
+	}
+
+	PrintToServer("[L4D2STATS/2] flush %d %s %s %d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
+		g_iSessionCounter, steam64, hexName,
+		g_Stats[client].common,
+		g_Stats[client].headshots,
+		g_Stats[client].smoker,
+		g_Stats[client].boomer,
+		g_Stats[client].hunter,
+		g_Stats[client].spitter,
+		g_Stats[client].jockey,
+		g_Stats[client].charger,
+		g_Stats[client].tank,
+		g_Stats[client].witch,
+		g_Stats[client].medkits,
+		g_Stats[client].pills,
+		g_Stats[client].adrenaline,
+		g_Stats[client].defibs,
+		g_Stats[client].incaps,
+		g_Stats[client].deaths,
+		g_Stats[client].ff_damage,
+		g_Stats[client].revives,
+		g_Stats[client].finales);
+
+	// Zero after flush
+	g_Stats[client] = empty;
 }
 
 static void HexEncodeUtf8Name(const char[] input, char[] output, int maxlen)
