@@ -29,7 +29,10 @@ type historyPageData struct {
 	Next     int
 }
 
-func (p *panel) publicRoutes(w http.ResponseWriter, r *http.Request) {
+func (p *panel) publicRoutes(w http.ResponseWriter, r *http.Request, settings publicSettings) {
+	if p.publicCard(w, r, settings) {
+		return
+	}
 	if r.URL.Path == "/" {
 		p.publicLeaderboard(w, r)
 		return

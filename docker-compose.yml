@@ -26,6 +26,7 @@ services:
       PANEL_ADDR: ":8080"
       PANEL_PASSWORD: ${PANEL_PASSWORD:-}
       PANEL_AUTOSTART: ${PANEL_AUTOSTART:-true}
+      STEAM_WEB_API_KEY: ${STEAM_WEB_API_KEY:-}
       SRCDS_BIN: ${SRCDS_BIN:-}
       # Persists rankings and desired runtime settings on the /data volume by default.
       STATS_DB_PATH: ${STATS_DB_PATH:-/data/rankings.db}
