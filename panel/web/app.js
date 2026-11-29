@@ -764,6 +764,13 @@ let selectedCommand = null;
 let commandCategory = 'All';
 let commandSearch = '';
 let commandExecuting = false;
+let mobileCommandExpanded = false;
+const mobileCommands = matchMedia('(max-width: 48rem)');
+const commandDrafts = new Map();
+
+function saveCommandDraft() {
+  if (selectedCommand) commandDrafts.set(selectedCommand.name, new FormData(byId('command-form')));
+}
 
 function categorizeCommand(cmd) {
   if (cmd.category && COMMAND_CATEGORIES.includes(cmd.category)) return cmd.category;
@@ -803,6 +810,12 @@ async function refreshCommands() {
 function renderCommands() {
   const catContainer = byId('commands-categories');
   const listContainer = byId('commands-list');
+  const executor = byId('commands-executor');
+  const focused = executor.contains(document.activeElement) ? document.activeElement : null;
+  const selection = focused && typeof focused.selectionStart === 'number'
+    ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
+  byId('commands-executor-home').append(executor);
+  executor.hidden = mobileCommands.matches;
   if (!catContainer || !listContainer) return;
 
   catContainer.replaceChildren(...COMMAND_CATEGORIES.map(cat => {
@@ -846,11 +859,18 @@ function renderCommands() {
     return;
   }
 
-  const items = filtered.map(cmd => {
+  const items = filtered.map((cmd, index) => {
+    const item = node('div', undefined, 'command-entry');
     const btn = node('button', undefined, 'command-item');
     btn.type = 'button';
-    btn.setAttribute('role', 'option');
-    btn.setAttribute('aria-selected', String(selectedCommand?.name === cmd.name));
+    btn.dataset.command = cmd.name;
+    const selected = selectedCommand?.name === cmd.name;
+    if (mobileCommands.matches) {
+      btn.setAttribute('aria-expanded', String(selected && mobileCommandExpanded));
+      btn.setAttribute('aria-controls', `command-panel-${index}`);
+    } else {
+      btn.setAttribute('aria-pressed', String(selected));
+    }
 
     const top = node('div', undefined, 'command-item-top');
     top.append(node('span', cmd.name, 'command-item-name'));
@@ -867,11 +887,37 @@ function renderCommands() {
       meta.append(node('span', cmd.plugin, 'badge-plugin'));
       btn.append(meta);
     }
-    btn.addEventListener('click', () => selectCommand(cmd));
-    return btn;
+    btn.addEventListener('click', () => {
+      if (mobileCommands.matches && selected && mobileCommandExpanded) {
+        mobileCommandExpanded = false;
+        renderCommands();
+      } else {
+        mobileCommandExpanded = true;
+        selectCommand(cmd);
+      }
+      const replacement = Array.from(listContainer.querySelectorAll('.command-item'))
+        .find(button => button.dataset.command === cmd.name);
+      replacement?.focus({ preventScroll: true });
+    });
+    item.append(btn);
+    if (mobileCommands.matches) {
+      const panel = node('div', undefined, 'command-accordion-panel');
+      panel.id = `command-panel-${index}`;
+      panel.hidden = !(selected && mobileCommandExpanded);
+      if (!panel.hidden) {
+        executor.hidden = false;
+        panel.append(executor);
+      }
+      item.append(panel);
+    }
+    return item;
   });
 
   listContainer.replaceChildren(...items);
+  if (focused && focused.isConnected && !executor.hidden) {
+    focused.focus({ preventScroll: true });
+    if (selection) focused.setSelectionRange(...selection);
+  }
 }
 
 function buildPlayerSelect(param) {
@@ -920,6 +966,7 @@ function buildPlayerSelect(param) {
 }
 
 function selectCommand(cmd) {
+  saveCommandDraft();
   selectedCommand = cmd;
   byId('command-empty-prompt').hidden = true;
   byId('command-detail').hidden = false;
@@ -1042,6 +1089,15 @@ function selectCommand(cmd) {
     });
     fields.replaceChildren(...nodes);
   }
+  const draft = commandDrafts.get(cmd.name);
+  if (draft) {
+    for (const control of fields.querySelectorAll('input, select')) {
+      if (draft.has(control.name)) {
+        control.value = draft.get(control.name);
+        control.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    }
+  }
 
   renderCommands();
   updateCommandPreview();
@@ -1104,6 +1160,7 @@ byId('commands-search')?.addEventListener('input', event => {
   commandSearch = event.target.value;
   renderCommands();
 });
+mobileCommands.addEventListener('change', renderCommands);
 byId('command-form')?.addEventListener('input', updateCommandPreview);
 byId('command-form')?.addEventListener('change', updateCommandPreview);
 byId('command-form')?.addEventListener('submit', executeSelectedCommand);
