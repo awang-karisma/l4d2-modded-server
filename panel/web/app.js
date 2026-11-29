@@ -258,9 +258,11 @@ function renderMaps() {
   const catalog = data.maps?.maps;
   const current = errors.status ? '' : data.status?.map?.toLowerCase();
   const term = byId('map-filter').value.trim().toLowerCase();
-  const filtered = catalog?.filter(item => item.name.toLowerCase().includes(term) || item.source.toLowerCase().includes(term));
+  const category = byId('map-category').value;
+  const filtered = catalog?.filter(item => (category === 'all' || item.category === category) &&
+    (item.name.toLowerCase().includes(term) || item.source.toLowerCase().includes(term)));
   const error = errors.maps;
-  const detail = error ? `Map catalog unavailable: ${error}` : !catalog ? 'Loading the map catalog\u2026' : !catalog.length ? 'No maps found. Maps appear when the game or an enabled map add-on is installed.' : !filtered.length ? 'No maps match your search.' : '';
+  const detail = error ? `Map catalog unavailable: ${error}` : !catalog ? 'Loading the map catalog\u2026' : !catalog.length ? 'No maps found. Maps appear when the game or an enabled map add-on is installed.' : !filtered.length ? 'No maps match your search and map type.' : '';
   message('maps-message', detail, error ? 'error' : '');
   text('map-count', filtered ? `${filtered.length} of ${catalog.length} maps` : '');
   const key = JSON.stringify([filtered, current]);
@@ -269,7 +271,9 @@ function renderMaps() {
   const fragment = document.createDocumentFragment();
   for (const [index, item] of (filtered || []).entries()) {
     const live = item.name.toLowerCase() === current;
-    const row = ledgerRow(index, item.name, live ? `${item.source} / Current map` : item.source);
+    const type = { builtin: 'Built-in', downloaded: 'Downloaded', other: 'Other loose map' }[item.category] || 'Other loose map';
+    const meta = `${type} / ${item.source}`;
+    const row = ledgerRow(index, item.name, live ? `${meta} / Current map` : meta);
     row.classList.toggle('map-active', live);
     const button = actionButton(live ? 'Current map' : 'Change map', item.name);
     row.append(button);
@@ -409,7 +413,44 @@ function connectWorkshop() {
   });
 }
 
+function renderDownloadStatus() {
+  const jobs = data.workshop?.jobs || [];
+  const runningJob = jobs.find(job => job.state === 'running');
+  const queued = jobs.filter(job => job.state === 'queued').length;
+  const latest = jobs[0];
+  let status = 'No downloads queued.';
+  let tone = '';
+  if (workshopConnection === 'connecting') status = 'Connecting to Workshop queue…';
+  else if (workshopConnection === 'reconnecting') {
+    status = 'Disconnected from Workshop queue; reconnecting automatically.';
+    tone = 'error';
+  } else if (runningJob) {
+    status = `Downloading Workshop ${runningJob.workshop_id}${queued ? ` · ${queued} queued` : ''}`;
+  } else if (queued) status = `${queued} download${queued === 1 ? '' : 's'} queued.`;
+  else if (latest?.state === 'failed' || latest?.state === 'partial') {
+    status = latest.state === 'failed' ? 'Latest download failed.' : 'Latest download finished with errors.';
+    tone = 'error';
+  } else if (latest?.state === 'complete') {
+    status = 'Latest download complete.';
+    tone = 'live';
+  }
+  const panel = document.querySelector('.download-status');
+  panel.dataset.tone = tone;
+  text('download-status-text', status);
+  const current = workshopConnection === 'connected' && runningJob?.current;
+  byId('download-progress').hidden = !current;
+  if (!current) return;
+  text('download-progress-label', `Downloading ${current.title || `Workshop item ${current.id}`}`);
+  const progress = byId('download-progress-bar');
+  progress.max = current.total_bytes > 0 ? current.total_bytes : 1;
+  if (current.total_bytes > 0) progress.value = Math.min(current.downloaded_bytes, current.total_bytes);
+  else progress.removeAttribute('value');
+  text('download-progress-amount', current.total_bytes > 0
+    ? `${formatBytes(current.downloaded_bytes)} / ${formatBytes(current.total_bytes)} (${Math.min(100, Math.floor(current.downloaded_bytes / current.total_bytes * 100))}%)`
+    : `${formatBytes(current.downloaded_bytes)} downloaded`);
+}
 function renderWorkshop() {
+  renderDownloadStatus();
   const jobs = data.workshop?.jobs || [];
   const active = jobs.filter(job => job.state === 'running').length;
   const queued = jobs.filter(job => job.state === 'queued').length;
@@ -622,6 +663,10 @@ byId('config-push').addEventListener('click', () => configAction('push'));
 byId('config-pull').addEventListener('click', () => configAction('pull'));
 byId('workshop-form').addEventListener('submit', submitWorkshop);
 byId('map-filter').addEventListener('input', () => {
+  renderMaps();
+  updateButtons();
+});
+byId('map-category').addEventListener('change', () => {
   renderMaps();
   updateButtons();
 });

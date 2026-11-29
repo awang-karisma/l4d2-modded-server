@@ -32,6 +32,15 @@
       </nav>
 
       <main id="workspace" tabindex="-1">
+        <aside class="download-status" aria-label="Workshop downloads">
+          <div class="download-status-heading"><strong>Workshop downloads</strong><a href="#maps">Maps &amp; details</a></div>
+          <p id="download-status-text" role="status">Connecting to Workshop queue…</p>
+          <div id="download-progress" hidden>
+            <label for="download-progress-bar" id="download-progress-label"></label>
+            <progress id="download-progress-bar"></progress>
+            <span id="download-progress-amount" class="annotation"></span>
+          </div>
+        </aside>
         <p class="connection notice" id="connection" hidden></p>
         <section id="view-server" aria-labelledby="title-server">
           <header class="view-heading">
@@ -191,8 +200,19 @@
             </div>
           </section>
           <div class="ledger-toolbar">
-            <label for="map-filter">Find a map</label>
-            <input type="search" id="map-filter" placeholder="Name or source" autocomplete="off">
+            <div class="ledger-field ledger-search">
+              <label for="map-filter">Find a map</label>
+              <input type="search" id="map-filter" placeholder="Name or source" autocomplete="off">
+            </div>
+            <div class="ledger-field">
+              <label for="map-category">Map type</label>
+              <select id="map-category">
+                <option value="all">All maps</option>
+                <option value="builtin">Built-in</option>
+                <option value="downloaded">Downloaded</option>
+                <option value="other">Other loose maps</option>
+              </select>
+            </div>
             <span class="annotation" id="map-count"></span>
           </div>
           <p class="feedback" id="maps-feedback" role="status"></p>
