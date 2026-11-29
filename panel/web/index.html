@@ -111,8 +111,11 @@
           <section class="commands-console" aria-labelledby="commands-console-heading">
             <header class="pane-heading"><h2 id="commands-console-heading">Live server console</h2></header>
             <div class="console-toolbar">
-              <label for="commands-console-filter">Filter</label>
-              <input type="search" id="commands-console-filter" placeholder="Filter output lines..." autocomplete="off">
+              <button type="button" class="commands-filter-toggle" id="commands-filter-toggle" aria-expanded="false" aria-controls="commands-filter-fields">Filter</button>
+              <div class="commands-filter-fields" id="commands-filter-fields">
+                <label for="commands-console-filter">Filter</label>
+                <input type="search" id="commands-console-filter" placeholder="Filter output lines..." autocomplete="off">
+              </div>
               <label class="console-toggle"><input type="checkbox" id="commands-console-autoscroll" checked> Auto-scroll</label>
               <button type="button" id="commands-console-clear">Clear</button>
             </div>

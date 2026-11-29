@@ -211,6 +211,8 @@ function renderLogs() {
   }
 
   const filter = byId('console-filter').value.trim().toLowerCase();
+  text('commands-filter-toggle', filter ? 'Filter active' : 'Filter');
+  byId('commands-filter-toggle').dataset.active = String(Boolean(filter));
   const filtered = lines ? (filter ? lines.filter(line => line.toLowerCase().includes(filter)) : lines) : null;
   const consoleOutput = filtered?.join('\n') || '';
   for (const prefix of ['console', 'commands-console']) {
@@ -738,6 +740,11 @@ for (const prefix of ['console', 'commands-console']) {
     renderLogs();
   });
 }
+byId('commands-filter-toggle').addEventListener('click', event => {
+  const expanded = event.currentTarget.getAttribute('aria-expanded') !== 'true';
+  event.currentTarget.setAttribute('aria-expanded', String(expanded));
+  if (expanded) byId('commands-console-filter').focus();
+});
 
 
 // --- Commands view ---
