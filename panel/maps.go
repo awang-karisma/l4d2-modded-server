@@ -35,9 +35,10 @@ var builtinMaps = map[string]struct{}{
 }
 
 type mapItem struct {
-	Name     string `json:"name"`
-	Source   string `json:"source"`
-	Category string `json:"category"`
+	Name          string `json:"name"`
+	Source        string `json:"source"`
+	Category      string `json:"category"`
+	WorkshopTitle string `json:"workshop_title,omitempty"`
 }
 
 func validMapName(name string) bool {

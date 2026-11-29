@@ -31,6 +31,7 @@ type panel struct {
 	ctx              context.Context
 	pending          bool // Guarded by operation.
 	workshop         workshopService
+	titles           workshopTitles
 }
 
 func (p *panel) acquire(ctx context.Context) bool {
@@ -282,6 +283,7 @@ func (p *panel) maps(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not read the map catalog")
 		return
 	}
+	p.addWorkshopTitles(maps)
 	writeJSON(w, http.StatusOK, struct {
 		Maps []mapItem `json:"maps"`
 	}{maps})

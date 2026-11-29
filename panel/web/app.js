@@ -272,11 +272,24 @@ function mapGroup(item) {
       : { key: 'builtin:other', title: 'Other built-in maps', description: 'Built-in' };
   }
   if (item.category === 'downloaded' && item.source) {
-    return { key: `vpk:${item.source.toLowerCase()}`, title: item.source, description: 'Downloaded VPK source' };
+    return { key: `vpk:${item.source}`, title: item.source, description: 'Downloaded VPK source' };
   }
   return item.category === 'downloaded'
     ? { key: 'downloaded:unknown', title: 'Unknown source', description: 'Downloaded maps' }
     : { key: 'loose:other', title: 'Other loose maps', description: 'Unrecognized or manually installed maps' };
+}
+
+function mapGroupTitle(group) {
+  if (!group.key.startsWith('vpk:')) return group.title;
+  const supplied = group.maps.find(item => typeof item.workshop_title === 'string' && item.workshop_title.trim());
+  if (supplied) return supplied.workshop_title.trim();
+  if (group.maps.length < 2) return group.title;
+  const chapters = group.maps.map(item => /^(.+)_([0-9]+)$/.exec(item.name));
+  if (chapters.some(chapter => !chapter)) return group.title;
+  const base = chapters[0][1];
+  const numbers = new Set(chapters.map(chapter => Number(chapter[2])));
+  return chapters.every(chapter => chapter[1].toLowerCase() === base.toLowerCase()) && numbers.size === chapters.length
+    ? base : group.title;
 }
 
 function renderMaps() {
@@ -288,23 +301,28 @@ function renderMaps() {
     mapSearchTerm = term;
   }
   const category = byId('map-category').value;
-  const filtered = catalog?.filter(item => (category === 'all' || item.category === category) &&
-    [item.name, item.source, mapGroup(item).title].some(value => (value || '').toLowerCase().includes(term)));
-  const error = errors.maps;
-  const detail = error ? `Map catalog unavailable: ${error}` : !catalog ? 'Loading the map catalog\u2026' : !catalog.length ? 'No maps found. Maps appear when the game or an enabled map add-on is installed.' : !filtered.length ? 'No maps match your search and map type.' : '';
-  message('maps-message', detail, error ? 'error' : '');
-  text('map-count', filtered ? `${filtered.length} of ${catalog.length} maps` : '');
-  const key = JSON.stringify([filtered, current, term]);
-  if (key === renderedMaps) return;
-  renderedMaps = key;
   const groups = new Map();
-  for (const item of filtered || []) {
+  for (const item of catalog || []) {
     const group = mapGroup(item);
     if (!groups.has(group.key)) groups.set(group.key, { ...group, maps: [] });
     groups.get(group.key).maps.push(item);
   }
+  for (const group of groups.values()) group.title = mapGroupTitle(group);
+  const filteredGroups = [...groups.values()].map(group => ({
+    ...group,
+    maps: group.maps.filter(item => (category === 'all' || item.category === category) &&
+      [item.name, item.source, group.title].some(value => (value || '').toLowerCase().includes(term)))
+  })).filter(group => group.maps.length);
+  const filteredCount = filteredGroups.reduce((count, group) => count + group.maps.length, 0);
+  const error = errors.maps;
+  const detail = error ? `Map catalog unavailable: ${error}` : !catalog ? 'Loading the map catalog\u2026' : !catalog.length ? 'No maps found. Maps appear when the game or an enabled map add-on is installed.' : !filteredCount ? 'No maps match your search and map type.' : '';
+  message('maps-message', detail, error ? 'error' : '');
+  text('map-count', catalog ? `${filteredCount} of ${catalog.length} maps` : '');
+  const key = JSON.stringify([filteredGroups, current, term]);
+  if (key === renderedMaps) return;
+  renderedMaps = key;
   const fragment = document.createDocumentFragment();
-  for (const group of [...groups.values()].sort((a, b) => mapOrder.compare(a.title, b.title))) {
+  for (const group of filteredGroups.sort((a, b) => mapOrder.compare(a.title, b.title) || mapOrder.compare(a.key, b.key))) {
     group.maps.sort((a, b) => mapOrder.compare(a.name, b.name));
     const entry = node('li', undefined, 'map-group');
     const details = node('details');
@@ -739,6 +757,7 @@ function connectEvents() {
     errors.status = null;
     renderStatus();
     updateButtons();
+    if (data.maps || view === 'maps') refresh('maps');
   });
   eventsSource.addEventListener('error', () => {
     errors.status = 'Event stream disconnected. Reconnecting\u2026';
@@ -769,6 +788,7 @@ function connectEvents() {
   });
   eventsSource.addEventListener('mods', () => {
     load('mods');
+    if (data.maps || view === 'maps') refresh('maps');
   });
 }
 

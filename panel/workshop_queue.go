@@ -67,6 +67,7 @@ type workshopService struct {
 func (p *panel) startWorkshopWorker() {
 	s := &p.workshop
 	s.initClients()
+	p.initWorkshopTitles()
 	s.jobs = make([]*workshopJob, 0, maxWorkshopHistory+maxWorkshopPending+1)
 	s.wake = make(chan struct{}, 1)
 	s.done = make(chan struct{})

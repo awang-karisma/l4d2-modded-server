@@ -298,6 +298,9 @@ func (p *panel) runWorkshopJob(job *workshopJob) (string, string) {
 			break
 		}
 		res, downloaded := p.processWorkshopItem(jobCtx, job, item, maxWorkshopJobBytes-totalDownloaded)
+		if res.Status == "installed" || res.Status == "skipped" {
+			p.rememberWorkshopTitle(item.PublishedFileID, item.Title)
+		}
 		totalDownloaded += downloaded
 		switch res.Status {
 		case "installed":
