@@ -35,22 +35,39 @@ export function createPanel(view) {
   const [consoleAutoscroll, setConsoleAutoscroll] = createSignal(true);
   const [workshopConnection, setWorkshopConnection] = createSignal('connecting');
   const inflight = new Map();
+  const latest = new Map();
   const running = () => !errors.status && data.status?.state === 'running';
   const setPayload = (endpoint, payload) => setData(endpoint, reconcile(payload));
-  function load(endpoint) {
-    if (inflight.has(endpoint)) return inflight.get(endpoint);
+  function load(endpoint, params) {
+    const query = params ? new URLSearchParams(
+      Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== '')
+    ).toString() : '';
+    const target = query ? `${endpoint}?${query}` : endpoint;
+    const active = inflight.get(endpoint);
+    if (active && active.target === target) return active.promise;
+    const seq = (latest.get(endpoint) || 0) + 1;
+    latest.set(endpoint, seq);
     setLoading(endpoint, true);
-    const request = (async () => {
-      try { setPayload(endpoint, await api(endpoint)); setErrors(endpoint, undefined); }
-      catch (error) { setErrors(endpoint, errorText(error)); }
-      finally { inflight.delete(endpoint); setLoading(endpoint, false); }
+    const promise = (async () => {
+      try {
+        const payload = await api(target);
+        if (latest.get(endpoint) === seq) {
+          setPayload(endpoint, payload);
+          setErrors(endpoint, undefined);
+        }
+      } catch (error) {
+        if (latest.get(endpoint) === seq) setErrors(endpoint, errorText(error));
+      } finally {
+        if (inflight.get(endpoint)?.promise === promise) inflight.delete(endpoint);
+        if (latest.get(endpoint) === seq) setLoading(endpoint, false);
+      }
     })();
-    inflight.set(endpoint, request);
-    return request;
+    inflight.set(endpoint, { target, promise });
+    return promise;
   }
-  function refresh(endpoint) {
-    const request = inflight.get(endpoint);
-    return request ? request.then(() => load(endpoint)) : load(endpoint);
+  function refresh(endpoint, params) {
+    const active = inflight.get(endpoint);
+    return active ? active.promise.then(() => load(endpoint, params)) : load(endpoint, params);
   }
   async function action(endpoint, body, feedback, waiting, success, refreshEndpoints = []) {
     if (busy()) return;

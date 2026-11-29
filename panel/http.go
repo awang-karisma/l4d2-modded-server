@@ -77,6 +77,7 @@ func (p *panel) handler(password string) http.Handler {
 		}{p.game.logs.snapshot()})
 	}))
 	mux.HandleFunc("/api/rankings", readOnly(p.rankings))
+	mux.HandleFunc("/api/campaigns", readOnly(p.campaigns))
 	mux.HandleFunc("/api/server", p.mutation(p.serverAction))
 	mux.HandleFunc("/api/server/stats", readOnly(p.serverStats))
 	mux.HandleFunc("/api/maps", p.readWrite(p.maps, p.mapAction))
@@ -409,10 +410,35 @@ func (p *panel) modAction(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (p *panel) campaigns(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	campaigns, err := p.stats.campaigns(ctx)
+	if err != nil {
+		log.Printf("campaigns query: %v", err)
+		writeError(w, http.StatusServiceUnavailable, "rankings database is unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Campaigns []campaignInfo `json:"campaigns"`
+	}{campaigns})
+}
+
 func (p *panel) rankings(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
-	players, err := p.stats.rankings(ctx)
+	q := r.URL.Query()
+	var campaignID int64
+	if raw := strings.TrimSpace(q.Get("campaign")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed <= 0 {
+			writeError(w, http.StatusBadRequest, "invalid campaign id")
+			return
+		}
+		campaignID = parsed
+	}
+	mapName := strings.TrimSpace(q.Get("map"))
+	players, err := p.stats.filteredRankings(ctx, campaignID, mapName)
 	if err != nil {
 		log.Printf("rankings query: %v", err)
 		writeError(w, http.StatusServiceUnavailable, "rankings database is unavailable")

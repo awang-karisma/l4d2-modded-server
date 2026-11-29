@@ -11,9 +11,11 @@ public Plugin myinfo =
 	name = "L4D2 Panel Bridge",
 	author = "karisma.id",
 	description = "Bridges Left 4 Dead 2 gameplay statistics, runtime configuration, dynamic command discovery, and player state to the panel supervisor",
-	version = "1.2.1",
+	version = "1.3.0",
 	url = "https://karisma.id"
 };
+
+static int g_iSessionCounter = 0;
 
 public void OnPluginStart()
 {
@@ -31,6 +33,16 @@ public void OnPluginStart()
 public void OnConfigsExecuted()
 {
 	PrintToServer("[L4D2CFG/1] ready runtime");
+}
+
+public void OnMapStart()
+{
+	g_iSessionCounter++;
+	char map[PLATFORM_MAX_PATH];
+	GetCurrentMap(map, sizeof(map));
+	char hexMap[PLATFORM_MAX_PATH * 2 + 1];
+	HexEncodeString(map, hexMap, sizeof(hexMap));
+	PrintToServer("[L4D2STATS/2] mapstart %d %s", g_iSessionCounter, hexMap);
 }
 
 public Action Command_PanelConfig(int args)
@@ -519,7 +531,7 @@ static void EmitStatEvent(const char[] kind, int client, bool headshot)
 	}
 
 	int flag = headshot ? 1 : 0;
-	PrintToServer("[L4D2STATS/1] %s %s %s %d", kind, steam64, hexName, flag);
+	PrintToServer("[L4D2STATS/2] %s %d %s %s %d", kind, g_iSessionCounter, steam64, hexName, flag);
 }
 
 static void HexEncodeUtf8Name(const char[] input, char[] output, int maxlen)

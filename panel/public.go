@@ -167,6 +167,13 @@ func (s *supervisor) publicMOTDArgs() ([]string, error) {
 //go:embed templates/leaderboard.html
 var leaderboardHTML string
 
+type leaderboardData struct {
+	Players    []rankedPlayer
+	Campaigns  []campaignInfo
+	CampaignID int64
+	MapName    string
+}
+
 var leaderboardTemplate = template.Must(template.New("leaderboard").Parse(leaderboardHTML))
 
 func (p *panel) publicLeaderboard(w http.ResponseWriter, r *http.Request) {
@@ -178,7 +185,20 @@ func (p *panel) publicLeaderboard(w http.ResponseWriter, r *http.Request) {
 		methodError(w, "GET, HEAD")
 		return
 	}
-	players, err := p.stats.rankings(r.Context())
+	q := r.URL.Query()
+	var campaignID int64
+	if raw := strings.TrimSpace(q.Get("campaign")); raw != "" {
+		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed > 0 {
+			campaignID = parsed
+		}
+	}
+	mapName := strings.TrimSpace(q.Get("map"))
+	players, err := p.stats.filteredRankings(r.Context(), campaignID, mapName)
+	if err != nil {
+		http.Error(w, "Leaderboard temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	campaigns, err := p.stats.campaigns(r.Context())
 	if err != nil {
 		http.Error(w, "Leaderboard temporarily unavailable", http.StatusServiceUnavailable)
 		return
@@ -187,6 +207,11 @@ func (p *panel) publicLeaderboard(w http.ResponseWriter, r *http.Request) {
 	// The page is self-contained for older in-game browsers.
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
 	if r.Method == http.MethodGet {
-		_ = leaderboardTemplate.Execute(w, players)
+		_ = leaderboardTemplate.Execute(w, leaderboardData{
+			Players:    players,
+			Campaigns:  campaigns,
+			CampaignID: campaignID,
+			MapName:    mapName,
+		})
 	}
 }

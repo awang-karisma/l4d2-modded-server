@@ -380,6 +380,9 @@ func (s *supervisor) start() error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.child = nil
+		if s.stats != nil {
+			s.stats.clearActiveSessions()
+		}
 		s.invalidateCommands()
 		s.query = queryInfo{}
 		s.rconPlayers = nil

@@ -130,7 +130,26 @@ footer {
     <h1>Leaderboard</h1>
     <p>Top survivors, ranked by points.</p>
   </header>
-  {{if .}}
+  <form method="get" action="/" style="margin-bottom:1rem;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
+    <select name="campaign">
+      <option value="">All Campaigns</option>
+      {{range .Campaigns}}
+      <option value="{{.ID}}"{{if eq $.CampaignID .ID}} selected{{end}}>{{.Name}}</option>
+      {{end}}
+    </select>
+    <select name="map">
+      <option value="">All Maps</option>
+      {{range .Campaigns}}
+      <optgroup label="{{.Name}}">
+        {{range .Maps}}
+        <option value="{{.MapName}}"{{if eq $.MapName .MapName}} selected{{end}}>{{.MapName}}</option>
+        {{end}}
+      </optgroup>
+      {{end}}
+    </select>
+    <button type="submit">Filter</button>
+  </form>
+  {{if .Players}}
   <div class="table">
     <table>
       <thead>
@@ -146,7 +165,7 @@ footer {
         </tr>
       </thead>
       <tbody>
-        {{range .}}
+        {{range .Players}}
         <tr>
           <td data-label="Rank">{{.Rank}}</td>
           <td data-label="Player">{{.Name}}</td>
