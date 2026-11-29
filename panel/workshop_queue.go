@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -35,6 +37,7 @@ type workshopItemProgress struct {
 type workshopJob struct {
 	ID         string                `json:"id"`
 	WorkshopID string                `json:"workshop_id"`
+	Title      string                `json:"title,omitempty"`
 	State      string                `json:"state"`
 	Total      int                   `json:"total"`
 	Finished   int                   `json:"finished"`
@@ -55,6 +58,7 @@ type workshopService struct {
 	changed  chan struct{}
 	wake     chan struct{}
 	done     chan struct{}
+	wg       sync.WaitGroup
 
 	apiBase  string
 	client   *http.Client
@@ -74,7 +78,10 @@ func (p *panel) startWorkshopWorker() {
 	go p.workshopWorker()
 }
 
-func (s *workshopService) wait() { <-s.done }
+func (s *workshopService) wait() {
+	<-s.done
+	s.wg.Wait()
+}
 
 func (p *panel) workshopWorker() {
 	s := &p.workshop
@@ -188,7 +195,7 @@ func (p *panel) workshopStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-
+	cached := p.cachedWorkshopTitle(id)
 	s := &p.workshop
 	s.mu.Lock()
 	if s.wake == nil || p.ctx.Err() != nil {
@@ -212,13 +219,42 @@ func (p *panel) workshopStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "the Workshop download queue is full")
 		return
 	}
+	wasBusy := s.terminal < len(s.jobs)
 	s.nextID++
-	s.jobs = append(s.jobs, &workshopJob{
+	job := &workshopJob{
 		ID:         strconv.FormatUint(s.nextID, 10),
 		WorkshopID: id,
+		Title:      cached,
 		State:      "queued",
 		Items:      []workshopItemResult{},
-	})
+	}
+	s.jobs = append(s.jobs, job)
+	if cached == "" && wasBusy {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			ctx, cancel := context.WithTimeout(p.ctx, workshopAPITimeout)
+			defer cancel()
+			details, err := s.fetchPublishedDetails(ctx, []string{id})
+			if err != nil {
+				return
+			}
+			d, ok := details[id]
+			if !ok || d.Result != 1 {
+				return
+			}
+			title := validWorkshopTitle(d.Title)
+			if title == "" {
+				return
+			}
+			s.mu.Lock()
+			if job.Title == "" && slices.Contains(s.jobs, job) {
+				job.Title = title
+				s.publishLocked()
+			}
+			s.mu.Unlock()
+		}()
+	}
 	s.publishLocked()
 	snapshot := s.snapshotLocked(s.currentBytesLocked())
 	s.mu.Unlock()

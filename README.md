@@ -86,8 +86,8 @@ docker run --rm -u 0 \
 
 ### Steam Workshop Maps & Collections
 1. In the **Maps** tab, queue public Left 4 Dead 2 Steam Workshop item or collection URLs (`https://steamcommunity.com/sharedfiles/filedetails/?id=...`). One background worker processes jobs FIFO; you can queue another while it runs. Duplicate active jobs and a full queue are rejected.
-2. `l4d2-panel` downloads `.vpk` files directly from Steam's public Workshop CDN (no Steam login or SteamCMD required). The queue displays current download bytes and percentage when the size is known, collection counts, and per-item outcomes.
-   The dashboard also keeps a Workshop status strip visible across pages, showing queue activity and the current download's progress. Use **Maps & details** to return to the full queue and per-item results.
+2. `l4d2-panel` downloads `.vpk` files directly from Steam's public Workshop CDN (no Steam login or SteamCMD required). The queue displays Steam Workshop titles for queued, active, and recent jobs (falling back to the Workshop ID when unavailable), alongside item-level titles, current download bytes and percentage when the size is known, collection counts, and per-item outcomes.
+   The dashboard also keeps a Workshop status strip visible across pages, showing queue activity (with job titles when available) and the current download's progress. Use **Maps & details** to return to the full queue and per-item results.
 3. Downloads are bounded (2 GiB per item, 8 GiB per job, up to 64 items / depth 3 for collections); collection failures or non-L4D2/private items are reported per item as partial results. Pending jobs and recent history are held in memory and do not survive a panel restart.
 4. Files are saved as `mods/addons/workshop-<id>.vpk` (existing active or disabled `workshop-<id>.vpk` files are skipped without overwriting) and require **Apply / Restart** to load. Apply after the queue drains; the pending restart is also available in **Mods**.
 

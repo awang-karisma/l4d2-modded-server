@@ -226,6 +226,325 @@ func TestWorkshopQueueFIFOAndProgress(t *testing.T) {
 	}
 }
 
+func TestWorkshopQueueJobTitles(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 8*time.Second)
+	defer stop()
+	modsDir := t.TempDir()
+	vpk := makeMinimalVPK()
+	release101 := make(chan struct{})
+	started101 := make(chan struct{}, 1)
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Host {
+		case "api.steampowered.com":
+			if err := r.ParseForm(); err != nil {
+				return nil, err
+			}
+			if strings.HasSuffix(r.URL.Path, "/GetCollectionDetails/v1/") {
+				id := r.Form.Get("publishedfileids[0]")
+				if id == "103" {
+					return jsonResp(`{"response":{"collectiondetails":[{"publishedfileid":"103","result":1,"children":[{"publishedfileid":"104"}]}]}}`), nil
+				}
+				return jsonResp(`{"response":{"collectiondetails":[]}}`), nil
+			}
+			id := r.Form.Get("publishedfileids[0]")
+			switch id {
+			case "100":
+				return jsonResp(`{"response":{"publishedfiledetails":[{"publishedfileid":"100","result":1,"consumer_app_id":550,"title":"Cached Map","filename":"map100.vpk","file_url":"https://cdn.steamusercontent.com/100.vpk"}]}}`), nil
+			case "101":
+				return jsonResp(`{"response":{"publishedfiledetails":[{"publishedfileid":"101","result":1,"consumer_app_id":550,"title":"Running Map","filename":"map101.vpk","file_url":"https://cdn.steamusercontent.com/101.vpk"}]}}`), nil
+			case "102":
+				return jsonResp(`{"response":{"publishedfiledetails":[{"publishedfileid":"102","result":1,"consumer_app_id":550,"title":"Queued Map","filename":"map102.vpk","file_url":"https://cdn.steamusercontent.com/102.vpk"}]}}`), nil
+			case "103":
+				return jsonResp(`{"response":{"publishedfiledetails":[{"publishedfileid":"103","result":1,"consumer_app_id":550,"title":"Queued Collection"}]}}`), nil
+			case "104":
+				return jsonResp(`{"response":{"publishedfiledetails":[{"publishedfileid":"104","result":1,"consumer_app_id":550,"title":"Collection Item","filename":"map104.vpk","file_url":"https://cdn.steamusercontent.com/104.vpk"}]}}`), nil
+			default:
+				return jsonResp(`{"response":{"publishedfiledetails":[]}}`), nil
+			}
+		case "cdn.steamusercontent.com":
+			id := strings.TrimSuffix(r.URL.Path[1:], ".vpk")
+			var body io.Reader = bytes.NewReader(vpk)
+			if id == "101" {
+				select {
+				case started101 <- struct{}{}:
+				default:
+				}
+				body = workshopGatedReader{r.Context(), release101, bytes.NewReader(vpk)}
+			}
+			return &http.Response{StatusCode: http.StatusOK, ContentLength: int64(len(vpk)), Body: io.NopCloser(body)}, nil
+		default:
+			return nil, fmt.Errorf("unexpected host %s", r.URL.Host)
+		}
+	})
+	p := &panel{
+		ctx:       ctx,
+		modsDir:   modsDir,
+		operation: make(chan struct{}, 1),
+		workshop: workshopService{
+			apiBase:  "https://api.steampowered.com",
+			client:   &http.Client{Transport: rt},
+			dlClient: &http.Client{Transport: rt},
+		},
+	}
+	p.startWorkshopWorker()
+	p.rememberWorkshopTitle("100", "Cached Map")
+	defer func() {
+		stop()
+		p.workshop.wait()
+	}()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/workshop":
+			if r.Method == http.MethodPost {
+				p.workshopStart(w, r)
+			} else {
+				p.workshopStatus(w, r)
+			}
+		case "/api/workshop/events":
+			p.workshopEvents(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// 1. Cached title is returned immediately in POST /api/workshop response.
+	res, err := srv.Client().Post(srv.URL+"/api/workshop", "application/json", strings.NewReader(`{"url":"https://steamcommunity.com/sharedfiles/filedetails/?id=100"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusAccepted {
+		body, _ := io.ReadAll(res.Body)
+		t.Fatalf("POST 100: %d %s", res.StatusCode, body)
+	}
+	var snap workshopSnapshot
+	if err := json.NewDecoder(res.Body).Decode(&snap); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if got := findWorkshopJob(snap, "100").Title; got != "Cached Map" {
+		t.Fatalf("cached POST title = %q, want %q", got, "Cached Map")
+	}
+
+	// Connect SSE before starting 101, 102, 103.
+	sseRes, err := srv.Client().Get(srv.URL + "/api/workshop/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sseRes.Body.Close()
+	scanner := bufio.NewScanner(sseRes.Body)
+	_ = readWorkshopEvent(t, scanner)
+
+	// Start 101 (blocks on CDN) and wait until it is actively downloading.
+	res, err = srv.Client().Post(srv.URL+"/api/workshop", "application/json", strings.NewReader(`{"url":"https://steamcommunity.com/sharedfiles/filedetails/?id=101"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	select {
+	case <-started101:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for 101 to start")
+	}
+
+	// Queue 102 (single item) and 103 (collection) behind blocked 101.
+	for _, id := range []string{"102", "103"} {
+		res, err := srv.Client().Post(srv.URL+"/api/workshop", "application/json", strings.NewReader(fmt.Sprintf(`{"url":"https://steamcommunity.com/sharedfiles/filedetails/?id=%s"}`, id)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+	}
+
+	// Wait via SSE for 101 (running), 102 (queued), and 103 (queued) to all have their titles.
+	for {
+		snap = readWorkshopEvent(t, scanner)
+		j101 := findWorkshopJob(snap, "101")
+		j102 := findWorkshopJob(snap, "102")
+		j103 := findWorkshopJob(snap, "103")
+		if j101.Title == "Running Map" && j102.Title == "Queued Map" && j103.Title == "Queued Collection" {
+			break
+		}
+	}
+
+	close(release101)
+	for {
+		snap = readWorkshopEvent(t, scanner)
+		j101 := findWorkshopJob(snap, "101")
+		j102 := findWorkshopJob(snap, "102")
+		j103 := findWorkshopJob(snap, "103")
+		if j101.State == "complete" && j102.State == "complete" && j103.State == "complete" {
+			if j103.Title != "Queued Collection" {
+				t.Fatalf("collection title = %q, want %q", j103.Title, "Queued Collection")
+			}
+			break
+		}
+	}
+}
+
+func TestWorkshopQueueInvalidAndMissingTitles(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	modsDir := t.TempDir()
+	vpk := makeMinimalVPK()
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Host {
+		case "api.steampowered.com":
+			if err := r.ParseForm(); err != nil {
+				return nil, err
+			}
+			id := r.Form.Get("publishedfileids[0]")
+			switch id {
+			case "201":
+				return jsonResp(`{"response":{"publishedfiledetails":[{"publishedfileid":"201","result":1,"consumer_app_id":550,"title":"Bad\u0000Title","filename":"map201.vpk","file_url":"https://cdn.steamusercontent.com/201.vpk"}]}}`), nil
+			case "202":
+				return jsonResp(`{"response":{"publishedfiledetails":[{"publishedfileid":"202","result":1,"consumer_app_id":550,"title":"   ","filename":"map202.vpk","file_url":"https://cdn.steamusercontent.com/202.vpk"}]}}`), nil
+			default:
+				return jsonResp(`{"response":{"publishedfiledetails":[]}}`), nil
+			}
+		case "cdn.steamusercontent.com":
+			return &http.Response{StatusCode: http.StatusOK, ContentLength: int64(len(vpk)), Body: io.NopCloser(bytes.NewReader(vpk))}, nil
+		default:
+			return nil, fmt.Errorf("unexpected host %s", r.URL.Host)
+		}
+	})
+	p := &panel{
+		ctx:       ctx,
+		modsDir:   modsDir,
+		operation: make(chan struct{}, 1),
+		workshop: workshopService{
+			apiBase:  "https://api.steampowered.com",
+			client:   &http.Client{Transport: rt},
+			dlClient: &http.Client{Transport: rt},
+		},
+	}
+	p.startWorkshopWorker()
+	defer func() {
+		stop()
+		p.workshop.wait()
+	}()
+
+	for _, id := range []string{"201", "202"} {
+		w := httptest.NewRecorder()
+		p.workshopStart(w, httptest.NewRequest(http.MethodPost, "/api/workshop", strings.NewReader(fmt.Sprintf(`{"url":"https://steamcommunity.com/sharedfiles/filedetails/?id=%s"}`, id))))
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("POST %s: %d %s", id, w.Code, w.Body.String())
+		}
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := p.workshop.snapshot()
+		j1, j2 := findWorkshopJob(snap, "201"), findWorkshopJob(snap, "202")
+		if j1.State != "queued" && j1.State != "running" && j2.State != "queued" && j2.State != "running" {
+			if j1.State != "complete" || j2.State != "complete" {
+				t.Fatalf("unexpected terminal states: j1=%+v j2=%+v", j1, j2)
+			}
+			if j1.Title != "" || j2.Title != "" {
+				t.Fatalf("expected empty job titles, got %q and %q", j1.Title, j2.Title)
+			}
+			raw, err := json.Marshal(snap.Jobs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var jobMaps []map[string]any
+			if err := json.Unmarshal(raw, &jobMaps); err != nil {
+				t.Fatal(err)
+			}
+			for _, jm := range jobMaps {
+				if _, hasTitle := jm["title"]; hasTitle {
+					t.Fatalf("expected title omitted from job JSON, got %s", raw)
+				}
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for jobs to complete")
+}
+
+func TestWorkshopQueueTitleLookupShutdown(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	modsDir := t.TempDir()
+	vpk := makeMinimalVPK()
+	started101 := make(chan struct{}, 1)
+	lookupStarted := make(chan struct{}, 1)
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Host {
+		case "api.steampowered.com":
+			if err := r.ParseForm(); err != nil {
+				return nil, err
+			}
+			id := r.Form.Get("publishedfileids[0]")
+			if id == "302" {
+				select {
+				case lookupStarted <- struct{}{}:
+				default:
+				}
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}
+			return jsonResp(`{"response":{"publishedfiledetails":[{"publishedfileid":"301","result":1,"consumer_app_id":550,"title":"Running","filename":"map301.vpk","file_url":"https://cdn.steamusercontent.com/301.vpk"}]}}`), nil
+		case "cdn.steamusercontent.com":
+			select {
+			case started101 <- struct{}{}:
+			default:
+			}
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: int64(len(vpk)),
+				Body:          io.NopCloser(workshopGatedReader{ctx: r.Context()}),
+			}, nil
+		default:
+			return nil, fmt.Errorf("unexpected host %s", r.URL.Host)
+		}
+	})
+	p := &panel{
+		ctx:       ctx,
+		modsDir:   modsDir,
+		operation: make(chan struct{}, 1),
+		workshop: workshopService{
+			apiBase:  "https://api.steampowered.com",
+			client:   &http.Client{Transport: rt},
+			dlClient: &http.Client{Transport: rt},
+		},
+	}
+	p.startWorkshopWorker()
+
+	w := httptest.NewRecorder()
+	p.workshopStart(w, httptest.NewRequest(http.MethodPost, "/api/workshop", strings.NewReader(`{"url":"https://steamcommunity.com/sharedfiles/filedetails/?id=301"}`)))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("POST 301: %d", w.Code)
+	}
+	select {
+	case <-started101:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for 301 to start")
+	}
+
+	w = httptest.NewRecorder()
+	p.workshopStart(w, httptest.NewRequest(http.MethodPost, "/api/workshop", strings.NewReader(`{"url":"https://steamcommunity.com/sharedfiles/filedetails/?id=302"}`)))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("POST 302: %d", w.Code)
+	}
+	select {
+	case <-lookupStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for 302 lookup to start")
+	}
+
+	stop()
+	done := make(chan struct{})
+	go func() {
+		p.workshop.wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("p.workshop.wait() did not return promptly after cancellation")
+	}
+}
+
 type workshopGatedReader struct {
 	ctx  context.Context
 	gate <-chan struct{}

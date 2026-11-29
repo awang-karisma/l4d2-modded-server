@@ -214,7 +214,7 @@ func (s *workshopService) fetchCollectionChildren(ctx context.Context, id string
 	return nil, false, nil
 }
 
-func (s *workshopService) resolveItems(ctx context.Context, rootID string) ([]publishedFileDetail, error) {
+func (s *workshopService) resolveItems(ctx context.Context, rootID string, onRootTitle func(string)) ([]publishedFileDetail, error) {
 	seen := make(map[string]bool)
 	var resolved []publishedFileDetail
 
@@ -239,6 +239,13 @@ func (s *workshopService) resolveItems(ctx context.Context, rootID string) ([]pu
 		details, err := s.fetchPublishedDetails(ctx, batch)
 		if err != nil {
 			return err
+		}
+		if depth == 0 && onRootTitle != nil {
+			if d, ok := details[rootID]; ok && d.Result == 1 {
+				if title := validWorkshopTitle(d.Title); title != "" {
+					onRootTitle(title)
+				}
+			}
 		}
 
 		for _, id := range batch {
@@ -276,7 +283,14 @@ func (p *panel) runWorkshopJob(job *workshopJob) (string, string) {
 	jobCtx, cancel := context.WithTimeout(p.ctx, workshopJobTimeout)
 	defer cancel()
 
-	items, err := s.resolveItems(jobCtx, job.WorkshopID)
+	items, err := s.resolveItems(jobCtx, job.WorkshopID, func(title string) {
+		s.mu.Lock()
+		if job.Title == "" {
+			job.Title = title
+			s.publishLocked()
+		}
+		s.mu.Unlock()
+	})
 	if err != nil {
 		if jobCtx.Err() != nil {
 			return "failed", "workshop download cancelled"
@@ -351,7 +365,7 @@ func checkDestExists(modsRoot, addonsRoot *os.Root, destName string) (string, bo
 }
 
 func (p *panel) processWorkshopItem(ctx context.Context, job *workshopJob, item publishedFileDetail, jobRemaining int64) (workshopItemResult, int64) {
-	title := strings.TrimSpace(item.Title)
+	title := validWorkshopTitle(item.Title)
 	if title == "" {
 		title = "Workshop " + item.PublishedFileID
 	}

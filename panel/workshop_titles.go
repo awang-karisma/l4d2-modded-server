@@ -113,6 +113,16 @@ func (p *panel) rememberWorkshopTitle(id, title string) {
 	p.rememberWorkshopTitles(map[string]string{id: title})
 }
 
+func (p *panel) cachedWorkshopTitle(id string) string {
+	t := &p.titles
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.values == nil {
+		return ""
+	}
+	return t.values[id]
+}
+
 func (p *panel) rememberWorkshopTitles(titles map[string]string) {
 	t := &p.titles
 	t.mu.Lock()

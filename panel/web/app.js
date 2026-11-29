@@ -481,10 +481,29 @@ function connectWorkshop() {
   });
 }
 
+function workshopJobTitle(job) {
+  const fallback = `Workshop ${job.workshop_id}`;
+  const candidates = [
+    job.title,
+    job.current?.id === job.workshop_id ? job.current.title : '',
+    job.items?.length === 1 && job.items[0]?.id === job.workshop_id ? job.items[0].title : '',
+  ];
+  for (const candidate of candidates) {
+    const title = typeof candidate === 'string' ? candidate.trim() : '';
+    if (title && title !== fallback) return title;
+  }
+  return '';
+}
+
+function workshopJobLabel(job) {
+  return workshopJobTitle(job) || `Workshop ${job.workshop_id}`;
+}
+
 function renderDownloadStatus() {
   const jobs = data.workshop?.jobs || [];
   const runningJob = jobs.find(job => job.state === 'running');
-  const queued = jobs.filter(job => job.state === 'queued').length;
+  const queuedJobs = jobs.filter(job => job.state === 'queued');
+  const queued = queuedJobs.length;
   const latest = jobs[0];
   let status = 'No downloads queued.';
   let tone = '';
@@ -493,13 +512,18 @@ function renderDownloadStatus() {
     status = 'Disconnected from Workshop queue; reconnecting automatically.';
     tone = 'error';
   } else if (runningJob) {
-    status = `Downloading Workshop ${runningJob.workshop_id}${queued ? ` · ${queued} queued` : ''}`;
-  } else if (queued) status = `${queued} download${queued === 1 ? '' : 's'} queued.`;
-  else if (latest?.state === 'failed' || latest?.state === 'partial') {
-    status = latest.state === 'failed' ? 'Latest download failed.' : 'Latest download finished with errors.';
+    status = `Downloading ${workshopJobLabel(runningJob)}${queued ? ` · ${queued} queued` : ''}`;
+  } else if (queued === 1) {
+    status = `Queued ${workshopJobLabel(queuedJobs[0])}`;
+  } else if (queued > 1) {
+    status = `${queued} downloads queued (next: ${workshopJobLabel(queuedJobs[queuedJobs.length - 1])})`;
+  } else if (latest?.state === 'failed' || latest?.state === 'partial') {
+    status = latest.state === 'failed'
+      ? `Latest download failed: ${workshopJobLabel(latest)}.`
+      : `Latest download finished with errors: ${workshopJobLabel(latest)}.`;
     tone = 'error';
   } else if (latest?.state === 'complete') {
-    status = 'Latest download complete.';
+    status = `Latest download complete: ${workshopJobLabel(latest)}.`;
     tone = 'live';
   }
   const panel = document.querySelector('.download-status');
@@ -549,8 +573,10 @@ function renderWorkshop() {
     details.open = open.has(jobKey) || !knownWorkshopJobs.has(jobKey);
     knownWorkshopJobs.add(jobKey);
     const summary = node('summary');
-    summary.append(node('strong', `Workshop ${job.workshop_id}`));
-    summary.append(node('span', `${states[job.state] || job.state}${job.total ? ` / ${job.finished} of ${job.total} items processed` : ''}`, 'annotation'));
+    const title = workshopJobTitle(job);
+    const meta = `${states[job.state] || job.state}${job.total ? ` / ${job.finished} of ${job.total} items processed` : ''}`;
+    summary.append(node('strong', title || `Workshop ${job.workshop_id}`));
+    summary.append(node('span', title ? `Workshop ${job.workshop_id} / ${meta}` : meta, 'annotation'));
     details.append(summary);
     if (job.error) details.append(node('p', job.error, 'workshop-error'));
     if (job.current) {
