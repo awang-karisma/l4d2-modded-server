@@ -149,6 +149,7 @@ type supervisor struct {
 	child            *gameProcess
 	state, lastError string
 	query            queryInfo
+	rconPlayers      []PlayerInfo
 	rconPassword     string
 
 	subMu          sync.Mutex
@@ -339,6 +340,7 @@ func (s *supervisor) start() error {
 		out.secrets = append(out.secrets, secret, hex.EncodeToString([]byte(secret)))
 	}
 	s.query = queryInfo{}
+	s.rconPlayers = nil
 	cmd := exec.Command(s.launch.binary, s.launch.args()...)
 	cmd.Dir = s.launch.serverDir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
@@ -376,6 +378,7 @@ func (s *supervisor) start() error {
 		s.child = nil
 		s.invalidateCommands()
 		s.query = queryInfo{}
+		s.rconPlayers = nil
 		if s.state == "running" {
 			s.state = "crashed"
 			s.lastError = "Game process exited unexpectedly"
@@ -485,4 +488,15 @@ func (s *supervisor) status() (gameStatus, *gameProcess) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.gameStatusLocked(), s.child
+}
+
+func (s *supervisor) rconPlayersSnapshot() []PlayerInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.rconPlayers) == 0 {
+		return nil
+	}
+	out := make([]PlayerInfo, len(s.rconPlayers))
+	copy(out, s.rconPlayers)
+	return out
 }

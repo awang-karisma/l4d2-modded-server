@@ -32,7 +32,8 @@ const builtinCampaigns = {
 };
 let renderedMods;
 let renderedRankings;
-let renderedLogs = '';
+let renderedServerPlayers = '';
+let lastStatusFingerprint = null;
 let configBusy = false;
 let configDraft = null;
 let configSaved = {};
@@ -123,7 +124,9 @@ function showView() {
     else link.removeAttribute('aria-current');
   }
   document.title = `${view[0].toUpperCase()}${view.slice(1)} / Field Ledger`;
-  if (view === 'server' || view === 'console' || view === 'commands') {
+  if (view === 'server') {
+    load('server/stats');
+  } else if (view === 'console' || view === 'commands') {
     if (!data.logs) load('logs');
     else renderLogs();
     if (view === 'commands') loadCommands();
@@ -143,6 +146,31 @@ function uptime(seconds) {
   if (hours) parts.push(`${hours}h`);
   parts.push(`${Math.floor((seconds % 3600) / 60)}m`, `${seconds % 60}s`);
   return parts.join(' ');
+}
+
+function formatEngineMinutes(minutes) {
+  const total = Math.max(0, Math.floor(minutes));
+  const days = Math.floor(total / 1440);
+  const hours = Math.floor((total % 1440) / 60);
+  const mins = total % 60;
+  const parts = [];
+  if (days) parts.push(`${days}d`);
+  if (hours || days) parts.push(`${hours}h`);
+  parts.push(`${mins}m`);
+  return parts.join(' ');
+}
+
+function statusFingerprint(status) {
+  return JSON.stringify([
+    status?.state,
+    status?.query_reachable,
+    status?.map,
+    status?.players,
+    status?.humans,
+    status?.bots,
+    status?.connects,
+    status?.map_changes,
+  ]);
 }
 
 function running() {
@@ -176,7 +204,6 @@ function updateButtons() {
   byId('command-execute').disabled = commandExecuting || !running();
   byId('command-copy').disabled = commandExecuting;
   byId('console-submit').disabled = commandExecuting;
-  byId('server-console-submit').disabled = commandExecuting;
   for (const chip of document.querySelectorAll('.chip')) chip.disabled = commandExecuting;
   const adminsMutating = adminsBusy || inflight.has('admins');
   for (const el of byId('admins-section').querySelectorAll('button[data-admin-action], #admin-submit, #admin-cancel')) {
@@ -212,29 +239,213 @@ function renderStatus() {
   text('server-name', status?.server_name || (starting ? 'Waiting for the game to answer.' : status?.state === 'stopped' ? 'Start the game to open the server.' : status ? 'Game process and live status' : 'Waiting for server status.'));
   text('current-map', status?.map || (starting ? 'Starting game' : errors.status ? 'Status unavailable' : status ? 'No active map' : 'Checking status'));
   text('process', status?.pid ? `PID ${status.pid}` : status ? phase : '\u2014');
-  text('players', live ? `${status.players} / ${status.max_players}` : '\u2014');
+  let playersText = '\u2014';
+  if (live) {
+    playersText = typeof status.humans === 'number' && typeof status.bots === 'number'
+      ? `${status.players} / ${status.max_players} (${status.humans} human, ${status.bots} bot)`
+      : `${status.players} / ${status.max_players}`;
+  }
+  text('players', playersText);
   text('uptime', status?.pid ? uptime(status.uptime_seconds) : '\u2014');
   text('query', live ? 'Reachable' : status?.state === 'running' ? 'No reply' : '\u2014');
+  const version = typeof status?.version === 'string' ? status.version.trim() : '';
+  byId('version-row').hidden = !version;
+  text('server-version', version || '\u2014');
+
+  const hasRconStats = Boolean(status?.stats_available);
+  text(
+    'engine-telemetry-source',
+    hasRconStats ? 'RCON stats' : errors.status ? 'Status unavailable' : !status ? 'Checking\u2026' : status.state === 'running' ? 'Awaiting RCON stats' : phase
+  );
+  text('stat-fps', hasRconStats && typeof status.fps === 'number' ? `${status.fps.toFixed(2)} fps` : '\u2014');
+  text('stat-cpu', hasRconStats && typeof status.cpu_percent === 'number' ? `${status.cpu_percent.toFixed(1)}%` : '\u2014');
+  text(
+    'stat-net',
+    hasRconStats && typeof status.net_in_kbps === 'number' && typeof status.net_out_kbps === 'number'
+      ? `${status.net_in_kbps.toFixed(1)} / ${status.net_out_kbps.toFixed(1)} KB/s`
+      : '\u2014'
+  );
+  text('stat-connects', hasRconStats && typeof status.connects === 'number' ? number.format(status.connects) : '\u2014');
+  text('stat-map-changes', hasRconStats && typeof status.map_changes === 'number' ? number.format(status.map_changes) : '\u2014');
+  text('stat-engine-uptime', hasRconStats && typeof status.engine_uptime_minutes === 'number' ? formatEngineMinutes(status.engine_uptime_minutes) : '\u2014');
+
   message('game-error', status?.last_error || '');
+  renderServerStats();
   if (view === 'maps') renderMaps();
+}
+
+function playerTeamLabel(player) {
+  if (player.team_name) return player.team_name;
+  if (player.team === 2) return 'Survivor';
+  if (player.team === 3) return 'Infected';
+  if (player.team === 1) return 'Spectator';
+  return '\u2014';
+}
+
+function renderServerStats() {
+  const stats = data['server/stats'];
+  const error = errors['server/stats'];
+  const status = !errors.status ? (data.status || stats?.status) : stats?.status;
+  const totals = stats?.totals;
+
+  if (error && !stats) {
+    text('server-totals-source', 'Unavailable');
+    for (const id of ['total-tracked-players', 'total-points', 'total-common-kills', 'total-special-kills', 'total-headshots', 'total-revives', 'total-campaigns', 'server-config-mode', 'server-active-mods', 'server-bridge']) {
+      text(id, '\u2014');
+    }
+    message('server-dropped-events', '');
+  } else if (!stats) {
+    text('server-totals-source', 'Loading\u2026');
+    for (const id of ['total-tracked-players', 'total-points', 'total-common-kills', 'total-special-kills', 'total-headshots', 'total-revives', 'total-campaigns', 'server-config-mode', 'server-active-mods', 'server-bridge']) {
+      text(id, '\u2014');
+    }
+    message('server-dropped-events', '');
+  } else {
+    if (totals?.available) {
+      text(
+        'server-totals-source',
+        typeof totals.active_7d === 'number' ? `rankings.db \u00b7 ${number.format(totals.active_7d)} active 7d` : 'rankings.db'
+      );
+      text(
+        'total-tracked-players',
+        `${number.format(totals.tracked_players ?? 0)} \u00b7 ${number.format(totals.active_24h ?? 0)} active 24h`
+      );
+      text('total-points', number.format(totals.total_points ?? 0));
+      text('total-common-kills', number.format(totals.total_common_kills ?? 0));
+      text('total-special-kills', number.format(totals.total_special_kills ?? 0));
+      text('total-headshots', number.format(totals.total_headshots ?? 0));
+      text('total-revives', number.format(totals.total_revives ?? 0));
+      text('total-campaigns', number.format(totals.total_campaigns ?? 0));
+      message(
+        'server-dropped-events',
+        totals.dropped_events > 0
+          ? `${number.format(totals.dropped_events)} stats ${totals.dropped_events === 1 ? 'event' : 'events'} dropped since dashboard start.`
+          : ''
+      );
+    } else {
+      text('server-totals-source', 'Database unavailable');
+      for (const id of ['total-tracked-players', 'total-points', 'total-common-kills', 'total-special-kills', 'total-headshots', 'total-revives', 'total-campaigns']) {
+        text(id, '\u2014');
+      }
+      message('server-dropped-events', '');
+    }
+
+    const cfg = stats.config;
+    const modeParts = [cfg?.difficulty, cfg?.gametypes].filter(Boolean);
+    text('server-config-mode', modeParts.length ? modeParts.join(' \u00b7 ') : '\u2014');
+
+    const mods = stats.mods;
+    text(
+      'server-active-mods',
+      mods?.available
+        ? `${number.format(mods.enabled_addons ?? 0)}/${number.format(mods.total_addons ?? 0)} add-ons \u00b7 ${number.format(mods.enabled_plugins ?? 0)}/${number.format(mods.total_plugins ?? 0)} plugins`
+        : '\u2014'
+    );
+
+    const bridgeLabels = { ready: 'Ready', waiting: 'Waiting', offline: 'Offline', unavailable: 'Unavailable', error: 'Error' };
+    text('server-bridge', bridgeLabels[cfg?.bridge] || '\u2014');
+  }
+
+  const players = Array.isArray(stats?.players) ? stats.players : [];
+  const source = stats?.players_source || 'none';
+  const available = Boolean(stats?.players_available);
+  const isRunning = status?.state === 'running';
+
+  let countText = '\u2014';
+  if (!stats && !error) countText = 'Loading';
+  else if (stats && !isRunning) countText = 'Offline';
+  else if (stats && !available) countText = 'Unavailable';
+  else if (stats && players.length === 0) countText = '0 online';
+  else if (stats) {
+    const botCount = players.filter(p => p.bot).length;
+    const humanCount = players.length - botCount;
+    countText = `${number.format(players.length)} online \u00b7 ${number.format(humanCount)} human, ${number.format(botCount)} bot`;
+  }
+  text('online-players-count', countText);
+  text(
+    'online-players-source',
+    isRunning && available ? (source === 'bridge' ? 'SourceMod bridge' : source === 'rcon' ? 'RCON status' : '') : ''
+  );
+
+  const detail = error && !stats
+    ? `Server stats unavailable: ${error}`
+    : !stats
+    ? 'Loading player roster\u2026'
+    : !isRunning
+    ? 'Server is not running. Start the server to inspect connected players.'
+    : !available
+    ? 'Player list unavailable right now. Waiting for SourceMod bridge or RCON status.'
+    : !players.length
+    ? 'No players currently connected.'
+    : '';
+  message('server-players-message', detail, error && !stats ? 'error' : '');
+
+  const showTable = Boolean(stats && isRunning && available && players.length > 0);
+  byId('server-players-table-wrap').hidden = !showTable;
+  byId('server-players-hint').hidden = !showTable;
+  if (!showTable) {
+    if (renderedServerPlayers !== '') {
+      renderedServerPlayers = '';
+      byId('server-player-rows').replaceChildren();
+    }
+    return;
+  }
+
+  const key = JSON.stringify([source, players]);
+  if (key === renderedServerPlayers) return;
+  renderedServerPlayers = key;
+
+  const fragment = document.createDocumentFragment();
+  for (const player of players) {
+    const row = node('tr');
+
+    const playerCell = node('td', undefined, 'player-cell');
+    const nameRow = node('div', undefined, 'player-name-row');
+    nameRow.append(node('strong', player.name || 'Unnamed player'));
+    if (player.bot) nameRow.append(node('span', 'Bot', 'player-bot-badge'));
+    const identity = player.steam2 || player.steam_id || (player.userid ? `UserID #${player.userid}` : '\u2014');
+    playerCell.append(nameRow, node('small', identity));
+
+    const teamLabel = playerTeamLabel(player);
+    const teamCell = node('td', teamLabel, 'player-team');
+    if (teamLabel !== '\u2014') teamCell.dataset.team = teamLabel.toLowerCase();
+
+    const isSpectator = player.team === 1 || teamLabel.toLowerCase() === 'spectator';
+    const statusCell = node('td', undefined, 'player-status');
+    if (source === 'bridge' && isSpectator) {
+      statusCell.textContent = 'Spectating';
+      statusCell.dataset.alive = 'spectator';
+    } else if (source === 'bridge' && typeof player.alive === 'boolean') {
+      statusCell.textContent = player.alive ? 'Alive' : 'Dead';
+      statusCell.dataset.alive = String(player.alive);
+    } else {
+      statusCell.textContent = player.state || '\u2014';
+    }
+
+    const healthCell = node('td', '\u2014', 'player-health');
+    if (source === 'bridge' && !isSpectator) {
+      if (player.alive === false) {
+        healthCell.textContent = '0';
+        healthCell.dataset.alive = 'false';
+      } else if (player.alive && typeof player.health === 'number') {
+        healthCell.textContent = `${number.format(player.health)} HP`;
+        healthCell.dataset.alive = 'true';
+      }
+    }
+
+    const pingText = typeof player.ping === 'number' && player.ping > 0 ? `${number.format(player.ping)} ms` : '\u2014';
+    const pingCell = node('td', pingText);
+    const connectedCell = node('td', player.connected || '\u2014');
+
+    row.append(playerCell, teamCell, statusCell, healthCell, pingCell, connectedCell);
+    fragment.append(row);
+  }
+  byId('server-player-rows').replaceChildren(fragment);
 }
 
 function renderLogs() {
   const error = errors.logs;
   const lines = data.logs?.lines;
-  const pre = byId('log-lines');
-  const scroll = byId('log-scroll');
-  const end = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 16;
-  message('log-message', error ? `Console unavailable: ${error}` : !lines ? 'Loading console output\u2026' : lines.length ? '' : 'No output yet. Start the server to see its console.', error ? 'error' : '');
-  message('log-count', lines?.length ? `${lines.length} ${lines.length === 1 ? 'line' : 'lines'}` : '');
-  pre.hidden = !lines?.length;
-  const output = lines?.join('\n') || '';
-  if (output !== renderedLogs) {
-    renderedLogs = output;
-    pre.textContent = output;
-    if (end) scroll.scrollTop = scroll.scrollHeight;
-  }
-
   const filter = byId('console-filter').value.trim().toLowerCase();
   text('commands-filter-toggle', filter ? 'Filter active' : 'Filter');
   byId('commands-filter-toggle').dataset.active = String(Boolean(filter));
@@ -981,7 +1192,7 @@ async function mutateAdmin(payload, waitingText, fallbackSuccessText, { clearMan
   }
 }
 
-const render = { status: renderStatus, logs: renderLogs, commands: renderCommands, maps: renderMaps, mods: renderMods, rankings: renderRankings, workshop: renderWorkshop, config: renderConfig, admins: renderAdmins };
+const render = { status: renderStatus, 'server/stats': renderServerStats, logs: renderLogs, commands: renderCommands, maps: renderMaps, mods: renderMods, rankings: renderRankings, workshop: renderWorkshop, config: renderConfig, admins: renderAdmins };
 
 async function perform(endpoint, body, feedback, waiting, success, refreshEndpoints = []) {
   if (busy) return;
@@ -1010,7 +1221,7 @@ async function perform(endpoint, body, feedback, waiting, success, refreshEndpoi
 function serverAction(action, scope) {
   const waiting = { start: 'Starting the game\u2026', stop: 'Waiting for the game to quit\u2026', restart: 'Restarting the game\u2026' };
   const success = { start: 'Game process started.', stop: 'Game process stopped.', restart: 'Game process restarted.' };
-  const refreshEndpoints = scope === 'workshop' ? ['status', 'mods', 'maps'] : scope === 'mods' ? ['status', 'mods'] : ['status', 'logs'];
+  const refreshEndpoints = scope === 'workshop' ? ['status', 'mods', 'maps'] : scope === 'mods' ? ['status', 'mods'] : ['status', 'server/stats'];
   perform('server', { action }, `${scope}-feedback`, waiting[action], success[action], refreshEndpoints);
 }
 
@@ -1127,6 +1338,7 @@ function connectEvents() {
     renderStatus();
     updateButtons();
     if (data.maps || view === 'maps') refresh('maps');
+    if (view === 'server') refresh('server/stats');
   });
   eventsSource.addEventListener('error', () => {
     errors.status = 'Event stream disconnected. Reconnecting\u2026';
@@ -1137,8 +1349,12 @@ function connectEvents() {
   eventsSource.addEventListener('status', event => {
     errors.status = null;
     data.status = JSON.parse(event.data);
+    const nextFingerprint = statusFingerprint(data.status);
+    const changed = nextFingerprint !== lastStatusFingerprint;
+    lastStatusFingerprint = nextFingerprint;
     renderStatus();
     updateButtons();
+    if (view === 'server' && changed) load('server/stats');
   });
   eventsSource.addEventListener('logs', event => {
     const payload = JSON.parse(event.data);
@@ -1158,6 +1374,7 @@ function connectEvents() {
   eventsSource.addEventListener('mods', () => {
     load('mods');
     if (data.maps || view === 'maps') refresh('maps');
+    if (view === 'server') refresh('server/stats');
   });
 }
 
@@ -1180,11 +1397,6 @@ byId('console-form').addEventListener('submit', event => {
   event.preventDefault();
   const input = byId('console-input');
   sendConsoleCommand(input.value, 'console-feedback', input);
-});
-byId('server-console-form').addEventListener('submit', event => {
-  event.preventDefault();
-  const input = byId('server-console-input');
-  sendConsoleCommand(input.value, 'server-console-feedback', input);
 });
 byId('console-input').addEventListener('keydown', event => {
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;

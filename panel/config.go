@@ -143,15 +143,15 @@ func saveConfig(db *sql.DB, values map[string]string) error {
 
 type configReply struct{ name, status, value string }
 type configBridge struct {
-	mu                  sync.Mutex
-	op                  sync.Mutex
-	pending             map[string]chan configReply
-	lateStartupReplies  map[string]time.Time
-	ready               bool
-	phase               configBridgePhase
-	applying            int
-	live                map[string]string
-	lastError           string
+	mu                 sync.Mutex
+	op                 sync.Mutex
+	pending            map[string]chan configReply
+	lateStartupReplies map[string]time.Time
+	ready              bool
+	phase              configBridgePhase
+	applying           int
+	live               map[string]string
+	lastError          string
 }
 
 type configBridgePhase uint8
@@ -378,16 +378,13 @@ func (s *supervisor) pushValues(child *gameProcess, values map[string]string) er
 	}
 	return nil
 }
-func (p *panel) configStatus(w http.ResponseWriter, r *http.Request) {
-	values, err := configValues(p.stats.db)
-	if err != nil {
-		writeError(w, 500, "could not load configuration")
-		return
+func (p *panel) bridgeStatus() (bridge, message string, live map[string]string) {
+	bridge = "offline"
+	live = map[string]string{}
+	if p.game == nil {
+		return bridge, message, live
 	}
 	status, child := p.game.status()
-	bridge := "offline"
-	message := ""
-	live := map[string]string{}
 	if child != nil && status.State == "running" {
 		bridge = "waiting"
 		if strings.EqualFold(os.Getenv("INSTALL_SOURCEMOD"), "false") || time.Since(child.started) > 15*time.Second {
@@ -409,6 +406,16 @@ func (p *panel) configStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		child.bridge.mu.Unlock()
 	}
+	return bridge, message, live
+}
+
+func (p *panel) configStatus(w http.ResponseWriter, r *http.Request) {
+	values, err := configValues(p.stats.db)
+	if err != nil {
+		writeError(w, 500, "could not load configuration")
+		return
+	}
+	bridge, message, live := p.bridgeStatus()
 	writeJSON(w, 200, struct {
 		Values map[string]string `json:"values"`
 		Live   map[string]string `json:"live"`

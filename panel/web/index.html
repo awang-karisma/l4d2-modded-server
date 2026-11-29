@@ -45,6 +45,7 @@
         <section id="view-server" aria-labelledby="title-server">
           <header class="view-heading">
             <div><h1 id="title-server">Server</h1><p id="server-name">Waiting for server status.</p></div>
+            <button type="button" data-refresh="server/stats">Refresh</button>
           </header>
           <div class="server-grid">
             <section class="map-panel" aria-labelledby="current-map-heading">
@@ -57,6 +58,7 @@
                 <div><dt>Players</dt><dd id="players">&mdash;</dd></div>
                 <div><dt>Uptime</dt><dd id="uptime">&mdash;</dd></div>
                 <div><dt>Game query</dt><dd id="query">&mdash;</dd></div>
+                <div id="version-row" hidden><dt>Version</dt><dd id="server-version">&mdash;</dd></div>
               </dl>
               <p id="game-error" class="notice" hidden></p>
               <div class="actions" aria-label="Server controls">
@@ -66,23 +68,76 @@
               </div>
               <p class="feedback" id="server-feedback" role="status"></p>
             </section>
-            <section class="console" aria-labelledby="console-heading">
-              <header class="pane-heading">
-                <h2 id="console-heading">Game console</h2>
-                <span id="log-count" class="annotation" hidden></span>
-              </header>
-              <div class="console-content" id="log-scroll" tabindex="0" aria-label="Recent game output">
-                <p class="empty" id="log-message">Loading console output&hellip;</p>
-                <pre id="log-lines" hidden></pre>
-              </div>
-              <footer class="console-footer">Read-only &middot; Latest 300 lines</footer>
-              <form id="server-console-form" class="console-command-form">
-                <input type="text" id="server-console-input" name="command" placeholder="Send command (e.g. status)..." autocomplete="off" spellcheck="false" required>
-                <button type="submit" id="server-console-submit" class="primary">Send</button>
-              </form>
-              <p class="feedback" id="server-console-feedback" role="status"></p>
-            </section>
+            <div class="stats-panel">
+              <section class="stats-group" aria-labelledby="engine-telemetry-heading">
+                <header class="pane-heading">
+                  <h2 id="engine-telemetry-heading">Engine telemetry</h2>
+                  <span id="engine-telemetry-source" class="annotation">Checking&hellip;</span>
+                </header>
+                <dl class="telemetry">
+                  <div><dt>Tick rate (FPS)</dt><dd id="stat-fps">&mdash;</dd></div>
+                  <div><dt>CPU usage</dt><dd id="stat-cpu">&mdash;</dd></div>
+                  <div><dt>Network in / out</dt><dd id="stat-net">&mdash;</dd></div>
+                  <div><dt>Connects</dt><dd id="stat-connects">&mdash;</dd></div>
+                  <div><dt>Map changes</dt><dd id="stat-map-changes">&mdash;</dd></div>
+                  <div><dt>Engine uptime</dt><dd id="stat-engine-uptime">&mdash;</dd></div>
+                </dl>
+              </section>
+              <section class="stats-group" aria-labelledby="runtime-setup-heading">
+                <header class="pane-heading">
+                  <h2 id="runtime-setup-heading">Runtime setup</h2>
+                </header>
+                <dl class="telemetry">
+                  <div><dt>Difficulty / mode</dt><dd id="server-config-mode">&mdash;</dd></div>
+                  <div><dt>Active mods</dt><dd id="server-active-mods">&mdash;</dd></div>
+                  <div><dt>SourceMod bridge</dt><dd id="server-bridge">&mdash;</dd></div>
+                </dl>
+              </section>
+            </div>
           </div>
+          <section class="online-players" aria-labelledby="online-players-heading">
+            <header class="online-players-head">
+              <h2 id="online-players-heading">Online players</h2>
+              <div class="online-players-meta">
+                <span id="online-players-count" class="players-badge">&mdash;</span>
+                <span id="online-players-source" class="annotation"></span>
+              </div>
+            </header>
+            <p class="empty" id="server-players-message" role="status">Loading player roster&hellip;</p>
+            <p class="rank-hint" id="server-players-hint" hidden>Scroll the table to see all columns.</p>
+            <div class="rank-scroll" id="server-players-table-wrap" tabindex="0" role="region" aria-label="Online players table" hidden>
+              <table class="players-table">
+                <caption class="visually-hidden">Currently connected players</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Player</th>
+                    <th scope="col">Team</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Health</th>
+                    <th scope="col">Ping</th>
+                    <th scope="col">Connected</th>
+                  </tr>
+                </thead>
+                <tbody id="server-player-rows"></tbody>
+              </table>
+            </div>
+          </section>
+          <section class="server-totals" aria-labelledby="server-totals-heading">
+            <header class="online-players-head">
+              <h2 id="server-totals-heading">Recorded totals</h2>
+              <span id="server-totals-source" class="annotation">Loading&hellip;</span>
+            </header>
+            <dl class="telemetry telemetry-grid">
+              <div><dt>Tracked players</dt><dd id="total-tracked-players">&mdash;</dd></div>
+              <div><dt>Total points</dt><dd id="total-points">&mdash;</dd></div>
+              <div><dt>Common kills</dt><dd id="total-common-kills">&mdash;</dd></div>
+              <div><dt>Special kills</dt><dd id="total-special-kills">&mdash;</dd></div>
+              <div><dt>Headshots</dt><dd id="total-headshots">&mdash;</dd></div>
+              <div><dt>Revives</dt><dd id="total-revives">&mdash;</dd></div>
+              <div><dt>Campaigns finished</dt><dd id="total-campaigns">&mdash;</dd></div>
+            </dl>
+            <p class="notice" id="server-dropped-events" hidden></p>
+          </section>
         </section>
         <section id="view-console" aria-labelledby="title-console" hidden>
           <header class="view-heading">

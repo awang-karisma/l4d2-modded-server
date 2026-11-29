@@ -78,6 +78,7 @@ func (p *panel) handler(password string) http.Handler {
 	}))
 	mux.HandleFunc("/api/rankings", readOnly(p.rankings))
 	mux.HandleFunc("/api/server", p.mutation(p.serverAction))
+	mux.HandleFunc("/api/server/stats", readOnly(p.serverStats))
 	mux.HandleFunc("/api/maps", p.readWrite(p.maps, p.mapAction))
 	mux.HandleFunc("/api/mods", p.readWrite(p.mods, p.modAction))
 	mux.HandleFunc("/api/workshop", p.readWrite(p.workshopStatus, p.workshopStart))

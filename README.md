@@ -121,6 +121,8 @@ The map catalog and map change commands are handled natively in `l4d2-panel` (Go
 
 The map catalog groups known built-in maps by campaign and downloaded maps by their VPK source, which may contain more than one campaign; VPKs remain separate groups even when their displayed titles match. For Workshop-backed maps, the panel looks up the Steam Workshop title asynchronously and stores it in a persistent cache. Until a title is available, a group with a common numbered chapter pattern such as `hehe39_1`, `hehe39_2`, and `hehe39_3` displays the common base `hehe39`; when the pattern is uncertain or there is only one map, it displays the VPK filename instead. These fallbacks work without network access. Other loose maps are grouped separately. Expand a group to choose a map; chapter names sort naturally, and a collapsed group indicates when it contains the current map. Search also matches group titles and sources and opens matching groups; clearing the search restores the previous expansion state.
 
+The **Server** view (`#server`) displays live RCON status & engine telemetry (`fps`, CPU, network KB/s, connects, map changes, engine uptime), runtime difficulty/gamemode/mods/bridge summary, lifetime totals from `/data/rankings.db`, and the live online player list (enriched from SourceMod `sm_panel_players` when available, with RCON `status` fallback excluding client IP addresses), while the interactive console lives on the **Console** (`#console`) and **Commands** (`#commands`) tabs.
+
 On the Commands page, the live console stays above the catalog as you scroll (except on short screens or while editing an argument). On narrow screens, select a command to expand its arguments and actions in the list; select it again to collapse it. Argument drafts remain available when switching commands or resizing the page.
 On narrow screens, use **Filter** in the live console to reveal or hide the output filter; **Filter active** indicates that the displayed output is filtered even when the field is closed. The filter is shared with the Console page.
 
@@ -148,7 +150,7 @@ You can also manage admins directly in the dashboard under **Config** → **Sour
 ## Checking `sm plugins list`, Console & RCON
 
 - **Why `docker attach` does not send console commands:** `l4d2-panel` (Go) runs as `PID 1` and directly executes `srcds_linux` (working directory `/server`) over pipes. Container `stdin` is not wired as an interactive TTY to `srcds_linux`.
-- **Viewing console output:** `srcds_linux` stdout/stderr is captured into the dashboard's read-only **Game console** on the **Server** tab (`docker compose logs -f l4d2` shows `l4d2-panel` process logs, and in-game log files are stored separately in the `l4d2_logs` volume at `/server/left4dead2/logs`).
+- **Viewing console output:** `srcds_linux` stdout/stderr is captured into the dashboard's live **Console** (`#console`) and **Commands** (`#commands`) tabs (`docker compose logs -f l4d2` shows `l4d2-panel` process logs, and in-game log files are stored separately in the `l4d2_logs` volume at `/server/left4dead2/logs`).
 - **Server status queries:** `l4d2-panel` queries game server status (hostname, map, player counts) solely via Source RCON over TCP (`127.0.0.1:${PORT:-27015}`). If `RCON_PASSWORD` is unset in `.env`, a random 16-byte hex password is generated internally for supervisor queries.
 - **Running `sm plugins list` / admin commands:** Set a strong `RCON_PASSWORD` in `.env`, then connect via in-game developer console or an authenticated RCON client over TCP `27015`:
   ```text

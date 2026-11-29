@@ -40,15 +40,19 @@ type CommandInfo struct {
 }
 
 type PlayerInfo struct {
-	UserID   int    `json:"userid"`
-	Name     string `json:"name"`
-	Team     int    `json:"team"`
-	TeamName string `json:"team_name,omitempty"`
-	Alive    bool   `json:"alive"`
-	Health   int    `json:"health"`
-	Bot      bool   `json:"bot"`
-	SteamID  string `json:"steam_id,omitempty"`
-	Steam2   string `json:"steam2,omitempty"`
+	UserID    int    `json:"userid"`
+	Name      string `json:"name"`
+	Team      int    `json:"team"`
+	TeamName  string `json:"team_name,omitempty"`
+	Alive     bool   `json:"alive"`
+	Health    int    `json:"health"`
+	Bot       bool   `json:"bot"`
+	SteamID   string `json:"steam_id,omitempty"`
+	Steam2    string `json:"steam2,omitempty"`
+	Ping      int    `json:"ping,omitempty"`
+	Loss      int    `json:"loss,omitempty"`
+	Connected string `json:"connected,omitempty"`
+	State     string `json:"state,omitempty"`
 }
 
 type pendingCmdRequest struct {
@@ -199,8 +203,10 @@ func (b *commandsBridge) receive(line string) {
 				}
 			}
 
-			teamName := "Spectator"
+			teamName := ""
 			switch team {
+			case 1:
+				teamName = "Spectator"
 			case 2:
 				teamName = "Survivor"
 			case 3:

@@ -325,3 +325,57 @@ func (s *statsStore) playerHistory(ctx context.Context) ([]historyPlayer, error)
 	}
 	return players, rows.Err()
 }
+
+type serverTotals struct {
+	Available         bool   `json:"available"`
+	TrackedPlayers    int64  `json:"tracked_players"`
+	Active24h         int64  `json:"active_24h"`
+	Active7d          int64  `json:"active_7d"`
+	TotalPoints       int64  `json:"total_points"`
+	TotalCommonKills  int64  `json:"total_common_kills"`
+	TotalSpecialKills int64  `json:"total_special_kills"`
+	TotalHeadshots    int64  `json:"total_headshots"`
+	TotalRevives      int64  `json:"total_revives"`
+	TotalCampaigns    int64  `json:"total_campaigns"`
+	DroppedEvents     uint64 `json:"dropped_events"`
+}
+
+func (s *statsStore) serverTotals(ctx context.Context) (serverTotals, error) {
+	if s == nil || s.db == nil {
+		return serverTotals{Available: false}, nil
+	}
+	now := time.Now().Unix()
+	var out serverTotals
+	err := s.db.QueryRowContext(
+		ctx,
+		`SELECT
+			COUNT(*),
+			COALESCE(SUM(CASE WHEN last_seen >= ? THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN last_seen >= ? THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(points), 0),
+			COALESCE(SUM(common_kills), 0),
+			COALESCE(SUM(special_kills), 0),
+			COALESCE(SUM(headshots), 0),
+			COALESCE(SUM(revives), 0),
+			COALESCE(SUM(campaigns), 0)
+		FROM players`,
+		now-86400,
+		now-7*86400,
+	).Scan(
+		&out.TrackedPlayers,
+		&out.Active24h,
+		&out.Active7d,
+		&out.TotalPoints,
+		&out.TotalCommonKills,
+		&out.TotalSpecialKills,
+		&out.TotalHeadshots,
+		&out.TotalRevives,
+		&out.TotalCampaigns,
+	)
+	if err != nil {
+		return serverTotals{Available: false}, err
+	}
+	out.Available = true
+	out.DroppedEvents = s.dropped.Load()
+	return out, nil
+}
