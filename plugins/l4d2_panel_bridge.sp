@@ -8,11 +8,11 @@
 
 public Plugin myinfo =
 {
-	name = "L4D2 Panel Stats",
-	author = "l4d2server",
-	description = "Emits panel stat events and bridges runtime server configuration",
-	version = "1.1.2",
-	url = ""
+	name = "L4D2 Panel Bridge",
+	author = "karisma.id",
+	description = "Bridges Left 4 Dead 2 gameplay statistics, runtime configuration, dynamic command discovery, and player state to the panel supervisor",
+	version = "1.2.0",
+	url = "https://karisma.id"
 };
 
 public void OnPluginStart()

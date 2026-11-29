@@ -48,7 +48,7 @@ RUN if [ "${INSTALL_SOURCEMOD}" = "true" ] && [ "${INSTALL_METAMOD}" != "true" ]
     fi
 
 # Compile the bundled panel stats and runtime configuration bridge
-COPY plugins/l4d2_panel_stats.sp /tmp/l4d2_panel_stats.sp
+COPY plugins/l4d2_panel_bridge.sp /tmp/l4d2_panel_bridge.sp
 RUN if [ "${INSTALL_SOURCEMOD}" = "true" ] && [ -d /server/left4dead2/addons/sourcemod/scripting ]; then \
         spcomp_bin=""; \
         if [ -x /server/left4dead2/addons/sourcemod/scripting/spcomp64 ]; then \
@@ -61,10 +61,10 @@ RUN if [ "${INSTALL_SOURCEMOD}" = "true" ] && [ -d /server/left4dead2/addons/sou
         fi; \
         "${spcomp_bin}" \
             -i /server/left4dead2/addons/sourcemod/scripting/include \
-            -o /server/left4dead2/addons/sourcemod/plugins/l4d2_panel_stats.smx \
-            /tmp/l4d2_panel_stats.sp; \
+            -o /server/left4dead2/addons/sourcemod/plugins/l4d2_panel_bridge.smx \
+            /tmp/l4d2_panel_bridge.sp; \
     fi; \
-    rm -f /tmp/l4d2_panel_stats.sp
+    rm -f /tmp/l4d2_panel_bridge.sp
 
 # Provision non-root l4d2 user/group with configurable UID/GID (reusing/renaming existing
 # Ubuntu UID/GID 1000 safely), mirror Steam SDK symlinks, and chown writable directories.

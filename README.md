@@ -1,6 +1,6 @@
 # Left 4 Dead 2 Modded Docker Server
 
-Modded Left 4 Dead 2 dedicated server extending [`sourceservers/left4dead2`](https://hub.docker.com/r/sourceservers/left4dead2) with **Metamod:Source**, **SourceMod**, a Go management dashboard (`l4d2-panel`) running as PID 1, and a lightweight custom stats plugin (`l4d2_panel_stats.sp`).
+Modded Left 4 Dead 2 dedicated server extending [`sourceservers/left4dead2`](https://hub.docker.com/r/sourceservers/left4dead2) with **Metamod:Source**, **SourceMod**, a Go management dashboard (`l4d2-panel`) running as PID 1, and a lightweight custom bridge plugin (`l4d2_panel_bridge.sp`).
 
 ## Quick Start
 
@@ -19,7 +19,7 @@ docker compose restart         # Restart container and re-sync mods/configs
 docker compose down            # Stop and remove container (keeps l4d2_data and l4d2_logs volumes)
 ```
 
-> **First-boot / build time:** The initial `docker compose up -d --build` pulls `sourceservers/left4dead2` (full L4D2 dedicated server image) and `golang:1.25-bookworm`, builds the Go dashboard, downloads Metamod:Source and SourceMod, and compiles `l4d2_panel_stats.sp`. Expect several minutes on first build depending on network speed; subsequent restarts reuse the built image with no new downloads.
+> **First-boot / build time:** The initial `docker compose up -d --build` pulls `sourceservers/left4dead2` (full L4D2 dedicated server image) and `golang:1.25-bookworm`, builds the Go dashboard, downloads Metamod:Source and SourceMod, and compiles `l4d2_panel_bridge.sp`. Expect several minutes on first build depending on network speed; subsequent restarts reuse the built image with no new downloads.
 
 > **Architecture:** `docker-compose.yml` sets `platform: linux/amd64` because `srcds_linux` is an x86/x86_64 Linux binary (required on Docker Desktop for Apple Silicon / ARM64 hosts).
 
@@ -71,7 +71,7 @@ docker run --rm -u 0 \
 | `mods/sourcemod/plugins/*.smx` | writable | Custom SourceMod plugins (symlinked into `left4dead2/addons/sourcemod/plugins/` on boot; disabled plugins live in `mods/sourcemod/plugins/disabled/`) |
 | `mods/sourcemod/{configs,extensions,gamedata,translations}/` | writable | Supporting SourceMod files overlaid on boot |
 | `mods/cfg/` | `:ro` | Custom `.cfg` files overlaid into `left4dead2/cfg/` (e.g. `mods/cfg/sourcemod/*.cfg`) |
-| `plugins/l4d2_panel_stats.sp` | build-time | Custom stats plugin compiled into the image when `INSTALL_SOURCEMOD=true` |
+| `plugins/l4d2_panel_bridge.sp` | build-time | Custom bridge plugin compiled into the image when `INSTALL_SOURCEMOD=true` |
 | `l4d2_data` (`/data`) | named volume | Persistent SQLite leaderboard and desired runtime settings (`/data/rankings.db` by default) |
 | `l4d2_logs` (`/server/left4dead2/logs`) | named volume | Persistent SRCDS log directory |
 
@@ -95,7 +95,7 @@ docker run --rm -u 0 \
 2. Place supporting files in `mods/sourcemod/{configs,extensions,gamedata,translations}/` and plugin `.cfg` files in `mods/cfg/sourcemod/`.
 3. Toggling a user `.smx` in the Web Dashboard moves it between `mods/sourcemod/plugins/` and `mods/sourcemod/plugins/disabled/` and marks changes as pending (`pending_restart`) until you click **Apply / Restart**.
 4. On every server start/restart, `l4d2-panel` clears previously managed symlinks in `left4dead2/addons/sourcemod/plugins/`, links only active top-level `mods/sourcemod/plugins/*.smx`, and overlays other SourceMod subdirectories (excluding `plugins/disabled/` and top-level `plugins/*.smx` so disabled or removed plugins are never copied back).
-5. Bundled SourceMod plugins (such as `basecommands.smx` and `l4d2_panel_stats.smx`) are preserved; if a host `.smx` has the same filename as a bundled plugin, `l4d2-panel` logs a warning and skips linking it.
+5. Bundled SourceMod plugins (such as `basecommands.smx` and `l4d2_panel_bridge.smx`) are preserved; if a host `.smx` has the same filename as a bundled plugin, `l4d2-panel` logs a warning and skips linking it.
 
 ### Config Sync, Runtime Settings & Map Catalog
 On every game start/restart, `l4d2-panel` syncs configs in order:
@@ -147,9 +147,9 @@ SM_ADMINS=STEAM_1:0:12345678,[U:1:24691356]
 
 ## Player Rankings & Custom Stats Plugin
 
-The dashboard includes a self-contained SQLite leaderboard stored at `/data/rankings.db` (WAL mode, persisted in the `l4d2_data` Docker volume). It uses a custom thin plugin (`plugins/l4d2_panel_stats.sp`) and does **not** import legacy external MySQL stats schemas (such as `Jackzmc/l4d2-stats-plugin` or `l4d2_simpleplayerstats`).
+The dashboard includes a self-contained SQLite leaderboard stored at `/data/rankings.db` (WAL mode, persisted in the `l4d2_data` Docker volume). It uses a custom thin plugin (`plugins/l4d2_panel_bridge.sp`) and does **not** import legacy external MySQL stats schemas (such as `Jackzmc/l4d2-stats-plugin` or `l4d2_simpleplayerstats`).
 
-- **SourceMod compilation:** During `docker build`, when `INSTALL_SOURCEMOD=true`, `l4d2_panel_stats.sp` is compiled with SourceMod's bundled `spcomp64` (or `spcomp`) into `/server/left4dead2/addons/sourcemod/plugins/l4d2_panel_stats.smx`.
+- **SourceMod compilation:** During `docker build`, when `INSTALL_SOURCEMOD=true`, `l4d2_panel_bridge.sp` is compiled with SourceMod's bundled `spcomp64` (or `spcomp`) into `/server/left4dead2/addons/sourcemod/plugins/l4d2_panel_bridge.smx`.
 - **Transport:** The plugin performs no SQL, extensions, or network I/O; it emits `[L4D2STATS/1] <event> <steam64> <hex-utf8-name> <0|1>` lines via `PrintToServer`. The Go supervisor filters those lines out of the dashboard log view and writes batches asynchronously from a bounded `2048`-event queue (`dropped_events` is reported if the queue ever overflows).
 - **Tracked events & point rules:**
   - `seen` (authorized non-bot player): upserts player record and latest UTF-8 display name (`0` pts)
