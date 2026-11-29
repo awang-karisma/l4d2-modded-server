@@ -78,6 +78,7 @@ func TestPublicPlayerCards(t *testing.T) {
 	lifetimePath := "/players/" + steam + "/card.png"
 	pagePath := "/players/" + steam + "/card"
 	gamePath := "/history/1/players/" + steam + "/card.png"
+	gamePagePath := "/history/1/players/" + steam + "/card"
 	for _, host := range []string{"scores.example", "motd.example"} {
 		page := request(host, pagePath, http.MethodGet, "")
 		if page.Code != http.StatusOK || page.Header().Get("Content-Type") != "text/html; charset=utf-8" || page.Header().Get("Location") != "" || !strings.Contains(page.Header().Get("Content-Security-Policy"), "default-src 'none'") {
@@ -105,6 +106,32 @@ func TestPublicPlayerCards(t *testing.T) {
 		if post := request(host, pagePath, http.MethodPost, ""); post.Code != http.StatusMethodNotAllowed {
 			t.Fatalf("POST card page: %d", post.Code)
 		}
+		gamePage := request(host, gamePagePath, http.MethodGet, "")
+		if gamePage.Code != http.StatusOK || gamePage.Header().Get("Content-Type") != "text/html; charset=utf-8" || gamePage.Header().Get("Cache-Control") != "no-cache" || gamePage.Header().Get("Content-Security-Policy") != "default-src 'none'; base-uri 'none'; frame-ancestors 'none'" || gamePage.Header().Get("Location") != "" {
+			t.Fatalf("game card page %s: %d %v", host, gamePage.Code, gamePage.Header())
+		}
+		for _, markup := range []string{
+			`<meta property="og:title" content="Recorded - first_map game card">`,
+			`<meta property="og:type" content="website">`,
+			`<meta property="og:url" content="https://scores.example` + gamePagePath + `">`,
+			`<meta property="og:image" content="https://scores.example` + gamePath + `">`,
+			`<meta property="og:image:width" content="1200">`,
+			`<meta property="og:image:height" content="630">`,
+			`<meta property="og:image:alt" content="Recorded - first_map game card">`,
+			`<meta name="twitter:card" content="summary_large_image">`,
+			`<meta http-equiv="refresh" content="0; url=` + gamePath + `">`,
+			`<a href="` + gamePath + `">View player card</a>`,
+		} {
+			if !strings.Contains(gamePage.Body.String(), markup) {
+				t.Fatalf("game card page %s missing %s: %s", host, markup, gamePage.Body.String())
+			}
+		}
+		if head := request(host, gamePagePath, http.MethodHead, ""); head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("Content-Type") != gamePage.Header().Get("Content-Type") {
+			t.Fatalf("HEAD game card page: %d %v", head.Code, head.Header())
+		}
+		if post := request(host, gamePagePath, http.MethodPost, ""); post.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("POST game card page: %d", post.Code)
+		}
 		for _, path := range []string{lifetimePath, gamePath} {
 			get := request(host, path, http.MethodGet, "")
 			if get.Code != 200 || get.Header().Get("Content-Type") != "image/png" || get.Header().Get("Cache-Control") != "no-cache" || get.Header().Get("ETag") == "" {
@@ -125,7 +152,7 @@ func TestPublicPlayerCards(t *testing.T) {
 				t.Fatalf("POST %s: %d", path, post.Code)
 			}
 		}
-		for _, path := range []string{"/players/" + other + "0/card.png", "/players/76561197960265731/card.png", "/players/" + other + "0/card", "/players/76561197960265731/card", "/history/2/players/" + steam + "/card.png", "/history/99/players/" + steam + "/card.png", "/history/01/players/" + steam + "/card.png"} {
+		for _, path := range []string{"/players/" + other + "0/card.png", "/players/76561197960265731/card.png", "/players/" + other + "0/card", "/players/76561197960265731/card", "/history/2/players/" + steam + "/card.png", "/history/99/players/" + steam + "/card.png", "/history/01/players/" + steam + "/card.png", "/history/2/players/" + steam + "/card", "/history/99/players/" + steam + "/card", "/history/01/players/" + steam + "/card", "/history/1/players/invalid/card", "/history/1/players/76561197960265731/card"} {
 			notFound := request(host, path, http.MethodGet, "")
 			if notFound.Code != 404 || notFound.Header().Get("Cache-Control") != "no-store" {
 				t.Fatalf("missing %s: %d %v", path, notFound.Code, notFound.Header())
@@ -143,6 +170,15 @@ func TestPublicPlayerCards(t *testing.T) {
 	}
 	if w := request("panel.example", pagePath, http.MethodGet, ""); w.Code != http.StatusUnauthorized {
 		t.Fatalf("panel page isolation: %d", w.Code)
+	}
+	if w := request("panel.example", gamePagePath, http.MethodGet, ""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("panel game page isolation: %d", w.Code)
+	}
+	if _, err := stats.db.Exec(`UPDATE game_sessions SET map_name='' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	if page := request("scores.example", gamePagePath, http.MethodGet, ""); page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `<meta property="og:title" content="Recorded - Game card">`) {
+		t.Fatalf("empty map title: %d %s", page.Code, page.Body.String())
 	}
 	before := request("scores.example", lifetimePath, http.MethodGet, "").Header().Get("ETag")
 	if _, err := stats.db.Exec(`UPDATE players SET points=99 WHERE steam_id=?`, steam); err != nil {

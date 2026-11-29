@@ -54,7 +54,7 @@ func (p *panel) publicCard(w http.ResponseWriter, r *http.Request, settings publ
 	if len(parts) == 4 && parts[1] == "players" && (parts[3] == "card.png" || parts[3] == "card") {
 		steamID = parts[2]
 		page = parts[3] == "card"
-	} else if len(parts) == 6 && parts[1] == "history" && parts[3] == "players" && parts[5] == "card.png" {
+	} else if len(parts) == 6 && parts[1] == "history" && parts[3] == "players" && (parts[5] == "card.png" || parts[5] == "card") {
 		var err error
 		gameID, err = strconv.ParseInt(parts[2], 10, 64)
 		if err != nil || gameID <= 0 || strconv.FormatInt(gameID, 10) != parts[2] {
@@ -62,6 +62,7 @@ func (p *panel) publicCard(w http.ResponseWriter, r *http.Request, settings publ
 			return true
 		}
 		steamID = parts[4]
+		page = parts[5] == "card"
 	} else {
 		return false
 	}
@@ -84,13 +85,21 @@ func (p *panel) publicCard(w http.ResponseWriter, r *http.Request, settings publ
 	}
 	if page {
 		path := "/players/" + steamID + "/card"
+		title := card.Name + " - Lifetime player card"
+		if gameID > 0 {
+			path = "/history/" + strconv.FormatInt(gameID, 10) + "/players/" + steamID + "/card"
+			title = card.Name + " - Game card"
+			if card.MapName != "" {
+				title = card.Name + " - " + card.MapName + " game card"
+			}
+		}
 		url := settings.Scheme + "://" + settings.PublicHost + path
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("Cache-Control", "no-cache")
 		if r.Method == http.MethodGet {
 			_ = playerCardPage.Execute(w, struct{ Title, URL, ImageURL, ImagePath string }{
-				Title: card.Name + " - Lifetime player card", URL: url, ImageURL: url + ".png", ImagePath: path + ".png",
+				Title: title, URL: url, ImageURL: url + ".png", ImagePath: path + ".png",
 			})
 		}
 		return true
