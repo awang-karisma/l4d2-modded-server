@@ -116,6 +116,7 @@ function showView() {
   if (location.hash === '#workspace' && view) return;
   const fragment = location.hash.slice(1);
   const target = sections.includes(fragment) ? fragment : 'server';
+  setDownloadDetailsOpen(false);
   if (target === view) return;
   view = target;
   for (const id of sections) byId(`view-${id}`).hidden = id !== view;
@@ -725,6 +726,28 @@ function workshopJobLabel(job) {
   return workshopJobTitle(job) || `Workshop ${job.workshop_id}`;
 }
 
+function setDownloadDetailsOpen(open, { restoreFocus = false } = {}) {
+  const popover = byId('download-details');
+  const toggle = byId('download-details-toggle');
+  if (!popover || !toggle) return;
+  popover.hidden = !open;
+  toggle.setAttribute('aria-expanded', String(open));
+  if (!open && restoreFocus) toggle.focus();
+}
+
+function formatInlineProgress(current) {
+  if (current.total_bytes <= 0) return formatBytes(current.downloaded_bytes);
+  const pct = Math.min(100, Math.floor(current.downloaded_bytes / current.total_bytes * 100));
+  const down = formatBytes(current.downloaded_bytes);
+  const total = formatBytes(current.total_bytes);
+  const downParts = down.split(' ');
+  const totalParts = total.split(' ');
+  const compact = downParts.length === 2 && totalParts.length === 2 && downParts[1] === totalParts[1]
+    ? `${downParts[0]} / ${total}`
+    : `${down} / ${total}`;
+  return `${pct}% \u00b7 ${compact}`;
+}
+
 function renderDownloadStatus() {
   const jobs = data.workshop?.jobs || [];
   const runningJob = jobs.find(job => job.state === 'running');
@@ -732,32 +755,61 @@ function renderDownloadStatus() {
   const queued = queuedJobs.length;
   const latest = jobs[0];
   let status = 'No downloads queued.';
+  let detailStatus = 'No downloads queued.';
   let tone = '';
-  if (workshopConnection === 'connecting') status = 'Connecting to Workshop queue…';
-  else if (workshopConnection === 'reconnecting') {
-    status = 'Disconnected from Workshop queue; reconnecting automatically.';
+  if (workshopConnection === 'connecting') {
+    status = 'Connecting to Workshop\u2026';
+    detailStatus = 'Connecting to Workshop queue\u2026';
+  } else if (workshopConnection === 'reconnecting') {
+    status = 'Disconnected; reconnecting\u2026';
+    detailStatus = 'Disconnected from Workshop queue; reconnecting automatically.';
     tone = 'error';
   } else if (runningJob) {
-    status = `Downloading ${workshopJobLabel(runningJob)}${queued ? ` · ${queued} queued` : ''}`;
+    const label = workshopJobLabel(runningJob);
+    status = `Downloading ${label}${queued ? ` (+${queued} queued)` : ''}`;
+    detailStatus = `Downloading ${label}${queued ? ` \u00b7 ${queued} queued` : ''}`;
+    tone = 'wait';
   } else if (queued === 1) {
     status = `Queued ${workshopJobLabel(queuedJobs[0])}`;
+    detailStatus = status;
+    tone = 'wait';
   } else if (queued > 1) {
-    status = `${queued} downloads queued (next: ${workshopJobLabel(queuedJobs[queuedJobs.length - 1])})`;
+    const nextLabel = workshopJobLabel(queuedJobs[queuedJobs.length - 1]);
+    status = `${queued} queued \u00b7 next: ${nextLabel}`;
+    detailStatus = `${queued} downloads queued (next: ${nextLabel})`;
+    tone = 'wait';
   } else if (latest?.state === 'failed' || latest?.state === 'partial') {
-    status = latest.state === 'failed'
-      ? `Latest download failed: ${workshopJobLabel(latest)}.`
-      : `Latest download finished with errors: ${workshopJobLabel(latest)}.`;
+    const label = workshopJobLabel(latest);
+    status = latest.state === 'failed' ? `Failed: ${label}` : `Finished with errors: ${label}`;
+    detailStatus = latest.state === 'failed'
+      ? `Latest download failed: ${label}.`
+      : `Latest download finished with errors: ${label}.`;
     tone = 'error';
   } else if (latest?.state === 'complete') {
-    status = `Latest download complete: ${workshopJobLabel(latest)}.`;
+    const label = workshopJobLabel(latest);
+    status = `Complete: ${label}`;
+    detailStatus = `Latest download complete: ${label}.`;
     tone = 'live';
   }
   const panel = document.querySelector('.download-status');
-  panel.dataset.tone = tone;
-  text('download-status-text', status);
   const current = workshopConnection === 'connected' && runningJob?.current;
+  panel.dataset.tone = tone;
+  panel.dataset.downloading = current ? 'true' : 'false';
+  text('download-status-text', status);
+  byId('download-status-text').title = detailStatus;
+  text('download-details-status', detailStatus);
+
+  byId('download-inline-amount').hidden = !current;
+  byId('download-inline-progress').hidden = !current;
   byId('download-progress').hidden = !current;
   if (!current) return;
+
+  text('download-inline-amount', formatInlineProgress(current));
+  const inlineProgress = byId('download-inline-progress-bar');
+  inlineProgress.max = current.total_bytes > 0 ? current.total_bytes : 1;
+  if (current.total_bytes > 0) inlineProgress.value = Math.min(current.downloaded_bytes, current.total_bytes);
+  else inlineProgress.removeAttribute('value');
+
   text('download-progress-label', `Downloading ${current.title || `Workshop item ${current.id}`}`);
   const progress = byId('download-progress-bar');
   progress.max = current.total_bytes > 0 ? current.total_bytes : 1;
@@ -1319,6 +1371,24 @@ byId('map-category').addEventListener('change', () => {
   updateButtons();
 });
 window.addEventListener('hashchange', showView);
+byId('download-details-toggle').addEventListener('click', () => {
+  setDownloadDetailsOpen(byId('download-details').hidden);
+});
+for (const link of document.querySelectorAll('.download-status a[href="#maps"]')) {
+  link.addEventListener('click', () => setDownloadDetailsOpen(false));
+}
+document.addEventListener('click', event => {
+  const popover = byId('download-details');
+  if (!popover.hidden && !event.target.closest('.download-status')) {
+    setDownloadDetailsOpen(false);
+  }
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !byId('download-details').hidden) {
+    event.preventDefault();
+    setDownloadDetailsOpen(false, { restoreFocus: true });
+  }
+});
 window.addEventListener('pagehide', () => {
   workshopSource?.close();
   workshopSource = undefined;

@@ -17,6 +17,35 @@
         <img src="/mark.svg" alt="" width="40" height="40">
         <span><strong>Field Ledger</strong><small>Left 4 Dead 2 server</small></span>
       </a>
+      <aside class="download-status" aria-label="Workshop downloads" data-tone="" data-downloading="false">
+        <div class="download-status-row">
+          <span class="download-status-dot" aria-hidden="true"></span>
+          <span class="download-status-label">Workshop</span>
+          <span id="download-status-text" role="status" title="Connecting to Workshop queue…">Connecting to Workshop…</span>
+          <span id="download-inline-amount" class="annotation" hidden></span>
+          <a class="download-maps-link" href="#maps">Maps</a>
+          <button type="button" id="download-details-toggle" class="download-details-toggle" aria-expanded="false" aria-controls="download-details" aria-label="Workshop download details">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/>
+            </svg>
+          </button>
+        </div>
+        <div id="download-inline-progress" class="download-inline-progress" aria-hidden="true" hidden>
+          <progress id="download-inline-progress-bar"></progress>
+        </div>
+        <div id="download-details" class="download-details" hidden>
+          <div class="download-details-head">
+            <strong>Workshop downloads</strong>
+            <a href="#maps" id="download-details-maps">Open Maps &amp; queue</a>
+          </div>
+          <p id="download-details-status">Connecting to Workshop queue…</p>
+          <div id="download-progress" hidden>
+            <label for="download-progress-bar" id="download-progress-label"></label>
+            <progress id="download-progress-bar"></progress>
+            <span id="download-progress-amount" class="annotation"></span>
+          </div>
+        </div>
+      </aside>
       <div class="signal" id="signal" data-tone="neutral"><span aria-hidden="true"></span><span id="signal-text">Connecting</span></div>
     </header>
 
@@ -32,15 +61,6 @@
       </nav>
 
       <main id="workspace" tabindex="-1">
-        <aside class="download-status" aria-label="Workshop downloads">
-          <div class="download-status-heading"><strong>Workshop downloads</strong><a href="#maps">Maps &amp; details</a></div>
-          <p id="download-status-text" role="status">Connecting to Workshop queue…</p>
-          <div id="download-progress" hidden>
-            <label for="download-progress-bar" id="download-progress-label"></label>
-            <progress id="download-progress-bar"></progress>
-            <span id="download-progress-amount" class="annotation"></span>
-          </div>
-        </aside>
         <p class="connection notice" id="connection" hidden></p>
         <section id="view-server" aria-labelledby="title-server">
           <header class="view-heading">
