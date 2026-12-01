@@ -1,0 +1,233 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-01T00:00:00Z",
+  "title": "Design System: L4D2 Server Panel",
+  "extensions": {
+    "colorMeta": {
+      "signal-amber": {
+        "role": "primary",
+        "displayName": "Signal Amber",
+        "canonical": "#e7b45a",
+        "tonalRamp": ["#2d2009", "#4a3611", "#6b4f1b", "#8f6b28", "#b98d3c", "#e7b45a", "#ffd187", "#fff0d4"]
+      },
+      "signal-amber-light": {
+        "role": "primary",
+        "displayName": "Signal Amber Light",
+        "canonical": "#ffd187",
+        "tonalRamp": ["#33240b", "#543d14", "#7a5b21", "#a37c32", "#cf9f48", "#ebb963", "#ffd187", "#fff3dc"]
+      },
+      "signal-amber-deep": {
+        "role": "primary",
+        "displayName": "Signal Amber Deep",
+        "canonical": "#d6a246",
+        "tonalRamp": ["#2a1d08", "#46320f", "#664b19", "#896624", "#b08433", "#d6a246", "#f2c16b", "#ffebd0"]
+      },
+      "moss-sage": {
+        "role": "secondary",
+        "displayName": "Moss Sage",
+        "canonical": "#a9c487",
+        "tonalRamp": ["#192112", "#29351e", "#3d4f2d", "#556c3f", "#718d56", "#8eab70", "#a9c487", "#e3efd4"]
+      },
+      "terracotta-alert": {
+        "role": "tertiary",
+        "displayName": "Terracotta Alert",
+        "canonical": "#f2a18a",
+        "tonalRamp": ["#2e1712", "#4b261d", "#6d392c", "#924f3e", "#b86854", "#da846e", "#f2a18a", "#fde4dc"]
+      },
+      "olive-charcoal": {
+        "role": "neutral",
+        "displayName": "Olive Charcoal",
+        "canonical": "#141813",
+        "tonalRamp": ["#0d100c", "#141813", "#1e241d", "#2c342a", "#414b3e", "#606b5c", "#959f90", "#e2e7df"]
+      },
+      "olive-slate": {
+        "role": "neutral",
+        "displayName": "Olive Slate",
+        "canonical": "#191e17",
+        "tonalRamp": ["#10140f", "#191e17", "#232a20", "#323b2e", "#485343", "#687462", "#9ca797", "#e5eae2"]
+      },
+      "forest-well": {
+        "role": "neutral",
+        "displayName": "Forest Well",
+        "canonical": "#10140f",
+        "tonalRamp": ["#0a0d09", "#10140f", "#191f17", "#262f23", "#3a4536", "#586554", "#8e998a", "#dde3da"]
+      },
+      "warm-parchment": {
+        "role": "neutral",
+        "displayName": "Warm Parchment",
+        "canonical": "#eeeddd",
+        "tonalRamp": ["#24241e", "#3c3c33", "#58584c", "#787768", "#9b9a88", "#bebda9", "#dcdbc7", "#eeeddd"]
+      },
+      "sage-ash": {
+        "role": "neutral",
+        "displayName": "Sage Ash",
+        "canonical": "#b0b4a0",
+        "tonalRamp": ["#1c1e18", "#2f3229", "#464a3e", "#616657", "#7e8372", "#999e8c", "#b0b4a0", "#e4e6dc"]
+      },
+      "moss-rule": {
+        "role": "neutral",
+        "displayName": "Moss Rule",
+        "canonical": "#383f30",
+        "tonalRamp": ["#141711", "#22271d", "#383f30", "#4d5642", "#677259", "#869276", "#aeb8a0", "#e1e6da"]
+      },
+      "olive-edge": {
+        "role": "neutral",
+        "displayName": "Olive Edge",
+        "canonical": "#5d6652",
+        "tonalRamp": ["#161913", "#262a21", "#3a4033", "#4c5443", "#5d6652", "#7e8872", "#aab2a0", "#e0e4db"]
+      },
+      "amber-ink": {
+        "role": "neutral",
+        "displayName": "Amber Ink",
+        "canonical": "#171a11",
+        "tonalRamp": ["#0e100a", "#171a11", "#24281b", "#353b28", "#4d543c", "#6e765a", "#a2a98f", "#e3e6da"]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "View headings (h1) and current map hero banner."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Pane and section headers such as Engine telemetry and Workshop."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Sub-section headings and active command executor titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Control labels, ledger titles, and operator descriptions."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase telemetry tags, nav numerals, and tabular data cells."
+      }
+    },
+    "shadows": [
+      {
+        "name": "popover-float",
+        "value": "0 12px 28px rgba(0, 0, 0, .55)",
+        "purpose": "Floating Workshop details popover above scrolled workspace content."
+      }
+    ],
+    "motion": [
+      {
+        "name": "control-transition",
+        "value": "background-color .16s ease, border-color .16s ease",
+        "purpose": "Hover and active state response on buttons and status strips."
+      },
+      {
+        "name": "progress-sweep",
+        "value": "1.4s linear infinite",
+        "purpose": "Indeterminate Workshop download bar sweep."
+      }
+    ],
+    "breakpoints": [
+      { "name": "compact-rail", "value": "68rem" },
+      { "name": "stacked-masthead", "value": "52rem" },
+      { "name": "top-nav", "value": "50rem" },
+      { "name": "single-column", "value": "37rem" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Commits primary server or configuration actions such as Start, Save, or Execute.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\">Start</button>",
+      "css": ".ds-btn-primary { min-height: 2.5rem; padding: 0.43rem 0.9rem; border: 1px solid var(--amber, #e7b45a); border-radius: 0; background: var(--amber, #e7b45a); color: #171a11; font-family: var(--body, 'IBM Plex Sans', sans-serif); font-size: 1rem; font-weight: 600; cursor: pointer; transition: background-color 0.16s ease, border-color 0.16s ease; } .ds-btn-primary:hover { background: var(--amber-light, #ffd187); border-color: var(--amber-light, #ffd187); } .ds-btn-primary:active { background: #d6a246; border-color: #d6a246; } .ds-btn-primary:focus-visible { outline: 2px solid var(--amber-light, #ffd187); outline-offset: 4px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Default outlined action control for Restart, Stop, Refresh, and secondary operations.",
+      "html": "<button type=\"button\" class=\"ds-btn-secondary\">Restart</button>",
+      "css": ".ds-btn-secondary { min-height: 2.5rem; padding: 0.43rem 0.9rem; border: 1px solid var(--edge, #5d6652); border-radius: 0; background: transparent; color: var(--text, #eeeddd); font-family: var(--body, 'IBM Plex Sans', sans-serif); font-size: 1rem; font-weight: 600; cursor: pointer; transition: background-color 0.16s ease, border-color 0.16s ease; } .ds-btn-secondary:hover { border-color: var(--amber, #e7b45a); background: #272819; } .ds-btn-secondary:active { background: #3c321b; } .ds-btn-secondary:focus-visible { outline: 2px solid var(--amber-light, #ffd187); outline-offset: 4px; }"
+    },
+    {
+      "name": "Recessed Input Field",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Forest-well search, filter, and CVar text input with Signal Amber caret.",
+      "html": "<input type=\"search\" class=\"ds-input\" placeholder=\"Filter maps or Workshop ID…\" value=\"c2m1_highway\" />",
+      "css": ".ds-input { min-height: 2.5rem; width: 100%; padding: 0.45rem 0.65rem; border: 1px solid var(--edge, #5d6652); border-radius: 0; background: var(--inset, #10140f); color: var(--text, #eeeddd); caret-color: var(--amber, #e7b45a); font-family: var(--body, 'IBM Plex Sans', sans-serif); font-size: 0.95rem; } .ds-input::placeholder { color: var(--muted, #b0b4a0); opacity: 1; } .ds-input:focus-visible { outline: 2px solid var(--amber-light, #ffd187); outline-offset: 2px; }"
+    },
+    {
+      "name": "Index Navigation Rail",
+      "kind": "nav",
+      "description": "Numbered vertical section links (01–07) with Signal Amber active top rule.",
+      "html": "<nav class=\"ds-nav\"><a href=\"#server\" aria-current=\"page\"><span>01</span> Server</a><a href=\"#console\"><span>02</span> Console</a><a href=\"#commands\"><span>03</span> Commands</a></nav>",
+      "css": ".ds-nav { width: 10.75rem; } .ds-nav a { display: grid; grid-template-columns: 1.5rem 1fr; gap: 0.65rem; align-items: center; min-height: 3rem; padding: 0 0.6rem; border-top: 1px solid var(--rule, #383f30); color: var(--muted, #b0b4a0); text-decoration: none; font-family: var(--body, 'IBM Plex Sans', sans-serif); font-weight: 600; } .ds-nav a:last-child { border-bottom: 1px solid var(--rule, #383f30); } .ds-nav a span { font-family: var(--data, ui-monospace, monospace); font-size: 0.73rem; } .ds-nav a:hover { background: var(--panel, #191e17); color: var(--text, #eeeddd); } .ds-nav a[aria-current=\"page\"] { background: #28271b; color: var(--amber-light, #ffd187); border-top-color: var(--amber, #e7b45a); } .ds-nav a:focus-visible { outline: 2px solid var(--amber-light, #ffd187); outline-offset: 2px; }"
+    },
+    {
+      "name": "Category Filter Pill",
+      "kind": "chip",
+      "description": "Compact monospace filter pill that inverts to Signal Amber when selected.",
+      "html": "<div class=\"ds-pills\"><button type=\"button\" class=\"ds-pill\" aria-selected=\"true\">All</button><button type=\"button\" class=\"ds-pill\" aria-selected=\"false\">SourceMod</button></div>",
+      "css": ".ds-pills { display: flex; gap: 0.4rem; } .ds-pill { min-height: 1.9rem; padding: 0.25rem 0.65rem; border: 1px solid var(--rule, #383f30); border-radius: 0; background: var(--panel, #191e17); color: var(--muted, #b0b4a0); font-family: var(--data, ui-monospace, monospace); font-size: 0.76rem; font-weight: 600; cursor: pointer; } .ds-pill:hover { color: var(--text, #eeeddd); border-color: var(--edge, #5d6652); } .ds-pill[aria-selected=\"true\"] { background: var(--amber, #e7b45a); border-color: var(--amber, #e7b45a); color: #171a11; } .ds-pill:focus-visible { outline: 2px solid var(--amber-light, #ffd187); outline-offset: 2px; }"
+    },
+    {
+      "name": "Map Hero Sheet & Telemetry Card",
+      "kind": "card",
+      "refersTo": "card-panel",
+      "description": "Hatched tactical banner displaying active map code above ruled telemetry key-value rows.",
+      "html": "<div class=\"ds-card\"><div class=\"ds-map-sheet\"><div class=\"ds-map-title\">c2m1_highway</div><h2>Current map</h2></div><dl class=\"ds-telemetry\"><div><dt>Process</dt><dd>PID 1842</dd></div><div><dt>Game query</dt><dd>Reachable</dd></div></dl></div>",
+      "css": ".ds-card { background: var(--paper, #141813); color: var(--text, #eeeddd); font-family: var(--body, 'IBM Plex Sans', sans-serif); } .ds-map-sheet { min-height: 8.5rem; padding: 1.2rem 0.9rem 1rem 0; display: flex; flex-direction: column; justify-content: flex-end; background: radial-gradient(ellipse at 50% 110%, #252b1d 0, transparent 67%), repeating-linear-gradient(135deg, transparent 0 6px, #e7b45a0c 6px 7px); border-bottom: 1px solid var(--edge, #5d6652); } .ds-map-title { color: var(--amber-light, #ffd187); font-family: var(--display, 'Barlow Condensed', sans-serif); font-size: 2.8rem; font-weight: 700; line-height: 0.92; letter-spacing: -0.018em; } .ds-map-sheet h2 { margin: 0.65rem 0 0; color: var(--muted, #b0b4a0); font-size: 0.9rem; font-weight: 400; } .ds-telemetry { margin: 0; } .ds-telemetry > div { display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.55rem 0; border-bottom: 1px solid var(--rule, #383f30); } .ds-telemetry dt { color: var(--muted, #b0b4a0); } .ds-telemetry dd { margin: 0; font-family: var(--data, ui-monospace, monospace); font-size: 0.83rem; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Live Signal Beacon",
+      "kind": "custom",
+      "description": "Header status indicator pairing the sole circular beacon dot with uppercase state label.",
+      "html": "<div class=\"ds-signal\" data-tone=\"live\"><span></span><span>Online</span></div>",
+      "css": ".ds-signal { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--green, #a9c487); font-family: var(--data, ui-monospace, monospace); font-size: 0.73rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; } .ds-signal span:first-child { width: 0.55rem; height: 0.55rem; border: 1px solid currentColor; border-radius: 50%; background: currentColor; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Tactical Field Ledger",
+    "overview": "The interface behaves like an industrial military-operations logbook and telemetry rack built for real-time Left 4 Dead 2 dedicated server administration. Dense tabular metrics, numbered section indexes, and crisp 1px structural rules give operators rapid scanability without ornamental chrome or soft card bloat.\n\nDepth comes from stepped olive-charcoal surfaces and disciplined border contrast rather than drop shadows or glass effects. Signal Amber marks primary actions, active navigation, and pending changes; Moss Sage confirms live bridge or query health; Terracotta Alert flags offline processes, errors, and destructive removals.",
+    "keyCharacteristics": [
+      "Dark olive-charcoal canvas (--paper) paired with warm parchment ink and tabular monospace readouts.",
+      "Zero-radius rectangular geometry across every button, input, panel, and badge (only 0.45rem-0.55rem status indicator dots are circular).",
+      "Two-tier 1px line grammar: heavier --edge structural dividers between regions, hairline --rule dividers between rows.",
+      "Condensed uppercase-ready display headings (Barlow) contrasted with Plex UI copy and ui-monospace telemetry."
+    ],
+    "rules": [
+      {
+        "name": "The Signal Discipline Rule",
+        "body": "Signal Amber is reserved for primary actions, active navigation, and live focus/progress indicators—never used as a generic decorative background wash across resting containers.",
+        "section": "colors"
+      },
+      {
+        "name": "The Three-Tone Status Rule",
+        "body": "Operational states map strictly to Moss Sage (live), Signal Amber Light (wait), and Terracotta Alert (error).",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Telemetry Rule",
+        "body": "Every numeric readout, byte counter, ping, timestamp, and leaderboard cell uses font-variant-numeric: tabular-nums and --data monospace so live polling updates never jitter horizontally.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-By-Default Rule",
+        "body": "Resting cards, tables, and controls carry zero box-shadow; depth comes from stepping between Forest Well, Olive Charcoal, and Olive Slate bounded by 1px rules.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do use sharp 0px corners on all panels, buttons, inputs, and badges so the UI preserves its tactical ledger silhouette.",
+      "Do separate adjacent rows and sections with 1px --rule or --edge borders instead of rounded floating cards or drop shadows.",
+      "Do use ui-monospace with font-variant-numeric: tabular-nums for telemetry, SteamIDs, queue sizes, and table metrics.",
+      "Do maintain min-height: 2.5rem (and 2.75rem on narrow mobile header controls) for reliable keyboard and touch targets."
+    ],
+    "donts": [
+      "Don't introduce border-radius onto buttons, cards, or inputs (circular 50% radius is strictly for tiny status dots).",
+      "Don't use Signal Amber as a large surface background or decorative card fill; keep it for primary buttons, active tabs/pills, progress bars, and focus rings.",
+      "Don't add box-shadows to static cards, ledger rows, or buttons.",
+      "Don't hardcode a static dashboard title that ignores the dynamic L4D2 server name commitment recorded in PRODUCT.md."
+    ]
+  }
+}
