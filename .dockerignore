@@ -9,4 +9,4 @@ docker-compose.yml
 panel/l4d2-panel
 plugins/*.smx
 panel/frontend/node_modules/
-panel/web/dist/
+panel/internal/panel/web/dist/

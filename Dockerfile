@@ -15,8 +15,8 @@ WORKDIR /src/panel
 COPY panel/go.mod panel/go.sum ./
 RUN go mod download
 COPY panel/ ./
-COPY --from=frontend-builder /src/panel/web/dist ./web/dist
-RUN CGO_ENABLED=0 go build -o /out/l4d2-panel .
+COPY --from=frontend-builder /src/panel/internal/panel/web/dist ./internal/panel/web/dist
+RUN CGO_ENABLED=0 go build -o /out/l4d2-panel ./cmd/l4d2-panel
 
 FROM sourceservers/left4dead2:${L4D2_TAG}
 

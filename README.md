@@ -57,7 +57,7 @@ Settings persist in `/data/rankings.db`, independently of container recreation. 
 
 ### Dashboard development
 
-The dashboard frontend lives in `panel/frontend` as a SolidJS/Vite project. Node.js and pnpm 12.23.0 are required for local frontend work. Build its assets before building or testing the Go panel: the Go binary embeds `panel/web/dist`.
+The Go module lives in `panel/`: `cmd/l4d2-panel` is the executable, `internal/panel` owns the application and embedded assets, and `internal/mapfile` provides map-name and VPK parsing. The dashboard frontend lives in `panel/frontend` as a SolidJS/Vite project. Node.js and pnpm 12.23.0 are required for local frontend work. Build its assets before building or testing the Go panel: the Go binary embeds `panel/internal/panel/web/dist`.
 
 ```bash
 cd panel/frontend
@@ -65,7 +65,7 @@ pnpm install --frozen-lockfile
 pnpm build
 cd ..
 go test ./...
-go build .
+go build ./cmd/l4d2-panel
 ```
 
 For frontend development, run `pnpm dev` in `panel/frontend`; Vite proxies `/api` (including the event streams) to the panel at `http://127.0.0.1:8080`. The production Docker build performs the frontend build automatically before compiling the panel. No Node.js runtime is needed in the final image.
