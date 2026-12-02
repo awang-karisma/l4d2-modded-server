@@ -54,6 +54,8 @@ type statEvent struct {
 	sessionCounter int
 	mapName        string
 	isMapStart     bool
+	isMapEnd       bool
+	endedAt        int64
 	run            *mapRun
 }
 
@@ -150,17 +152,25 @@ func parseStat(line string) (statEvent, bool) {
 	if !ok {
 		return statEvent{}, false
 	}
-	counterStr, rest, ok := strings.Cut(rest, " ")
-	if !ok {
-		return statEvent{}, false
-	}
+	counterStr, tail, hasTail := strings.Cut(rest, " ")
 	counter, err := strconv.Atoi(counterStr)
 	if err != nil || counter < 0 {
 		return statEvent{}, false
 	}
 	switch kind {
+	case "mapend":
+		if hasTail || counter == 0 {
+			return statEvent{}, false
+		}
+		return statEvent{
+			sessionCounter: counter,
+			isMapEnd:       true,
+		}, true
 	case "mapstart":
-		mapName, ok := decodeHexName(rest)
+		if !hasTail {
+			return statEvent{}, false
+		}
+		mapName, ok := decodeHexName(tail)
 		if !ok || mapName == "" {
 			return statEvent{}, false
 		}
@@ -170,9 +180,15 @@ func parseStat(line string) (statEvent, bool) {
 			isMapStart:     true,
 		}, true
 	case "flush":
-		return parseFlush(counter, rest)
+		if !hasTail {
+			return statEvent{}, false
+		}
+		return parseFlush(counter, tail)
 	case "seen":
-		id, hexName, ok := strings.Cut(rest, " ")
+		if !hasTail {
+			return statEvent{}, false
+		}
+		id, hexName, ok := strings.Cut(tail, " ")
 		if !ok {
 			return statEvent{}, false
 		}
@@ -218,7 +234,7 @@ type mapRun struct {
 	counter   int
 	mapName   string
 	startedAt int64
-	id        int64 // accessed only by the writer, and published after commit
+	id        atomic.Int64 // written only by the writer, and published after commit
 }
 
 type statsStore struct {
@@ -335,7 +351,8 @@ func openStats(path string) (*statsStore, error) {
 		id INTEGER PRIMARY KEY,
 		map_name TEXT NOT NULL,
 		map_id INTEGER REFERENCES campaign_maps(id),
-		started_at INTEGER NOT NULL
+		started_at INTEGER NOT NULL,
+		ended_at INTEGER
 	);
 	CREATE INDEX IF NOT EXISTS idx_game_sessions_started ON game_sessions(started_at DESC, id DESC);`); err != nil {
 		db.Close()
@@ -403,6 +420,17 @@ func openStats(path string) (*statsStore, error) {
 			return nil, err
 		}
 	}
+	hasGameEndedAt, err := tableHasColumn(db, "game_sessions", "ended_at")
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	if !hasGameEndedAt {
+		if _, err := db.Exec(`ALTER TABLE game_sessions ADD COLUMN ended_at INTEGER`); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
 	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_player_sessions_game_player ON player_sessions(game_session_id, steam_id)`); err != nil {
 		db.Close()
 		return nil, err
@@ -442,16 +470,61 @@ func tableHasColumn(db *sql.DB, table, column string) (bool, error) {
 
 func (s *statsStore) clearActiveSessions() {
 	s.sessionMu.Lock()
+	run := s.currentRun
 	s.currentRun = nil
 	s.sessionMu.Unlock()
+	if run != nil {
+		s.enqueueMapEnd(run, time.Now().Unix())
+	}
+}
+
+func (s *statsStore) activeGameID() int64 {
+	s.sessionMu.Lock()
+	run := s.currentRun
+	s.sessionMu.Unlock()
+	if run == nil {
+		return 0
+	}
+	return run.id.Load()
+}
+
+func (s *statsStore) enqueueMapEnd(run *mapRun, endedAt int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed {
+		select {
+		case s.queue <- statEvent{isMapEnd: true, run: run, endedAt: endedAt}:
+			return
+		default:
+		}
+	}
+	s.dropped.Add(1)
 }
 
 func (s *statsStore) offer(line string) {
 	if event, ok := parseStat(line); ok {
 		if event.isMapStart {
+			now := time.Now().Unix()
 			s.sessionMu.Lock()
-			s.currentRun = &mapRun{counter: event.sessionCounter, mapName: event.mapName, startedAt: time.Now().Unix()}
+			prev := s.currentRun
+			s.currentRun = &mapRun{counter: event.sessionCounter, mapName: event.mapName, startedAt: now}
 			s.sessionMu.Unlock()
+			if prev != nil {
+				s.enqueueMapEnd(prev, now)
+			}
+			return
+		}
+		if event.isMapEnd {
+			s.sessionMu.Lock()
+			var run *mapRun
+			if s.currentRun != nil && s.currentRun.counter == event.sessionCounter {
+				run = s.currentRun
+				s.currentRun = nil
+			}
+			s.sessionMu.Unlock()
+			if run != nil {
+				s.enqueueMapEnd(run, time.Now().Unix())
+			}
 			return
 		}
 		s.sessionMu.Lock()
@@ -550,6 +623,24 @@ func (s *statsStore) writeBatch(batch []statEvent) error {
 	var pendingRuns map[*mapRun]int64
 	var sessionStmt *sql.Stmt
 	for _, event := range batch {
+		if event.isMapEnd {
+			if event.run == nil {
+				continue
+			}
+			gameID := event.run.id.Load()
+			if gameID == 0 {
+				gameID = pendingRuns[event.run]
+			}
+			if gameID == 0 {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE game_sessions
+				SET ended_at = max(COALESCE(ended_at, 0), started_at, ?)
+				WHERE id = ?`, event.endedAt, gameID); err != nil {
+				return err
+			}
+			continue
+		}
 		specialKills := event.smoker + event.boomer + event.hunter + event.spitter + event.jockey + event.charger + event.tank + event.witch
 		if _, err := stmt.ExecContext(ctx,
 			event.id, event.name, event.points, event.common, specialKills, event.headshot, event.revive, event.finale, now,
@@ -563,7 +654,7 @@ func (s *statsStore) writeBatch(batch []statEvent) error {
 			continue
 		}
 		run := event.run
-		gameID := run.id
+		gameID := run.id.Load()
 		if gameID == 0 {
 			gameID = pendingRuns[run]
 		}
@@ -627,7 +718,7 @@ func (s *statsStore) writeBatch(batch []statEvent) error {
 		return err
 	}
 	for run, id := range pendingRuns {
-		run.id = id
+		run.id.Store(id)
 	}
 	return nil
 }

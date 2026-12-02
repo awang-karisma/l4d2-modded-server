@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"strconv"
@@ -17,8 +18,46 @@ const historyPageSize = 20
 var historyHTML string
 
 var historyTemplate = template.Must(template.New("history").Funcs(template.FuncMap{
-	"utc": func(timestamp int64) string { return time.Unix(timestamp, 0).UTC().Format("2006-01-02 15:04 UTC") },
+	"utc":      func(timestamp int64) string { return time.Unix(timestamp, 0).UTC().Format("2006-01-02 15:04 UTC") },
+	"duration": sessionDuration,
 }).Parse(historyHTML))
+
+func formatDuration(seconds int64) string {
+	if seconds < 0 {
+		seconds = 0
+	}
+	days := seconds / 86400
+	hours := (seconds % 86400) / 3600
+	mins := (seconds % 3600) / 60
+	secs := seconds % 60
+	switch {
+	case days > 0:
+		return fmt.Sprintf("%dd %dh %dm %ds", days, hours, mins, secs)
+	case hours > 0:
+		return fmt.Sprintf("%dh %dm %ds", hours, mins, secs)
+	case mins > 0:
+		return fmt.Sprintf("%dm %ds", mins, secs)
+	default:
+		return fmt.Sprintf("%ds", secs)
+	}
+}
+
+func sessionDuration(session gameSession) string {
+	if session.EndedAt > 0 && session.EndedAt >= session.StartedAt {
+		return formatDuration(session.EndedAt - session.StartedAt)
+	}
+	if session.Active {
+		elapsed := time.Now().Unix() - session.StartedAt
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		return fmt.Sprintf("In progress (%s)", formatDuration(elapsed))
+	}
+	if session.LastActivity > session.StartedAt {
+		return fmt.Sprintf("~%s (last activity)", formatDuration(session.LastActivity-session.StartedAt))
+	}
+	return "Duration unknown"
+}
 
 type historyPageData struct {
 	Sessions []gameSession

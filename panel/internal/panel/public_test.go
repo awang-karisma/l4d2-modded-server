@@ -132,8 +132,16 @@ func TestPublicGameHistory(t *testing.T) {
 		if w := request(host, "/history?page=999999", http.MethodGet, nil, false); w.Code != http.StatusNotFound { t.Fatalf("out-of-range page: %d", w.Code) }
 	}
 	for id := 1; id <= historyPageSize+1; id++ {
-		if _, err := stats.db.Exec(`INSERT INTO game_sessions(id, map_name, started_at) VALUES (?, 'test_map', ?)`, id, 1700000000+id); err != nil { t.Fatal(err) }
-		if _, err := stats.db.Exec(`INSERT INTO player_sessions(game_session_id, steam_id, name, map_name, started_at, ended_at, points, common_kills, special_kills, headshots, revives, finales, smoker_kills, boomer_kills, hunter_kills, spitter_kills, jockey_kills, charger_kills, tank_kills, witch_kills, medkits, pills, adrenaline, defibs, incaps, deaths, ff_damage) VALUES (?, ?, '<Player>', 'test_map', 1700000000, 1700000001, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31)`, id, id); err != nil { t.Fatal(err) }
+		var endedAt any
+		if id == 1 {
+			endedAt = 1700000001 + 125 // 2m 5s exact
+		}
+		if _, err := stats.db.Exec(`INSERT INTO game_sessions(id, map_name, started_at, ended_at) VALUES (?, 'test_map', ?, ?)`, id, 1700000000+id, endedAt); err != nil { t.Fatal(err) }
+		psEnded := 1700000000 + id
+		if id == 2 {
+			psEnded += 90 // ~1m 30s inferred from player activity
+		}
+		if _, err := stats.db.Exec(`INSERT INTO player_sessions(game_session_id, steam_id, name, map_name, started_at, ended_at, points, common_kills, special_kills, headshots, revives, finales, smoker_kills, boomer_kills, hunter_kills, spitter_kills, jockey_kills, charger_kills, tank_kills, witch_kills, medkits, pills, adrenaline, defibs, incaps, deaths, ff_damage) VALUES (?, ?, '<Player>', 'test_map', 1700000000, ?, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31)`, id, id, psEnded); err != nil { t.Fatal(err) }
 	}
 	if _, err := stats.db.Exec(`INSERT INTO player_sessions(game_session_id, steam_id, name, map_name, started_at, ended_at) VALUES (1, 999, 'Second player', 'test_map', 1700000000, 1700000001)`); err != nil { t.Fatal(err) }
 	for _, host := range []string{"scores.example", "motd.example"} {
@@ -152,6 +160,14 @@ func TestPublicGameHistory(t *testing.T) {
 		for _, want := range []string{"&lt;Player&gt;", "Second player", "2 players", "UTC", `href="/history?page=2"`, "Points: 11", "Common: 12", "Special total: 13", "Headshots: 14", "Revives: 15", "Finales: 16", "Smoker: 17", "Boomer: 18", "Hunter: 19", "Spitter: 20", "Jockey: 21", "Charger: 22", "Tank: 23", "Witch: 24", "Medkits: 25", "Pills: 26", "Adrenaline: 27", "Defibrillators: 28", "Incapacitations: 29", "Deaths: 30", "Friendly fire damage: 31"} {
 			if !strings.Contains(detail, want) { t.Errorf("%s detail missing %q", host, want) }
 		}
+		if !strings.Contains(detail, "2m 5s") || strings.Contains(detail, "last activity") { t.Errorf("%s detail exact duration missing/misformatted: %s", host, detail) }
+		if !strings.Contains(second, "2m 5s") || !strings.Contains(first, "~1m 30s (last activity)") || !strings.Contains(first, "Duration unknown") {
+			t.Errorf("%s duration states missing: page1=%s page2=%s", host, first, second)
+		}
+		inferredDetail := request(host, "/history/2?page=2", http.MethodGet, nil, false).Body.String()
+		if !strings.Contains(inferredDetail, "~1m 30s (last activity)") { t.Errorf("%s inferred detail missing: %s", host, inferredDetail) }
+		unknownDetail := request(host, "/history/3?page=2", http.MethodGet, nil, false).Body.String()
+		if !strings.Contains(unknownDetail, "Duration unknown") { t.Errorf("%s unknown detail missing: %s", host, unknownDetail) }
 		for _, path := range []string{"/history/999", "/history/1/extra", "/history/", "/api/status"} {
 			if w := request(host, path, http.MethodGet, nil, false); w.Code != http.StatusNotFound { t.Errorf("%s %s: %d", host, path, w.Code) }
 		}

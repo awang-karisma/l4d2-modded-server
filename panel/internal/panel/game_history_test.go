@@ -54,7 +54,7 @@ func TestGameHistoryMapRunsAndLegacyRows(t *testing.T) {
 	if err != nil || len(games) != 2 {
 		t.Fatalf("games = %+v, err = %v", games, err)
 	}
-	if games[0].ID <= games[1].ID || games[0].PlayerCount != 1 || games[1].PlayerCount != 2 || games[0].Campaign != "Dead Center" {
+	if games[0].ID <= games[1].ID || games[0].PlayerCount != 1 || games[1].PlayerCount != 2 || games[0].Campaign != "Dead Center" || games[1].EndedAt == 0 || games[0].EndedAt != 0 {
 		t.Fatalf("unexpected sessions: %+v", games)
 	}
 	firstPage, err := store.gameSessions(ctx, 1, 1)
@@ -91,8 +91,8 @@ func TestGameHistoryRollbackAndCustomMap(t *testing.T) {
 	}
 	run := &mapRun{counter: 1, mapName: "custom_map", startedAt: 123}
 	events := []statEvent{{id: 76561198000000001, name: "Alice", run: run}}
-	if err := store.writeBatch(events); err == nil || run.id != 0 {
-		t.Fatalf("failed transaction err = %v, run id = %d", err, run.id)
+	if err := store.writeBatch(events); err == nil || run.id.Load() != 0 {
+		t.Fatalf("failed transaction err = %v, run id = %d", err, run.id.Load())
 	}
 	if _, err := store.db.Exec(`DROP TRIGGER fail_session`); err != nil {
 		t.Fatal(err)
@@ -103,5 +103,114 @@ func TestGameHistoryRollbackAndCustomMap(t *testing.T) {
 	games, err := store.gameSessions(context.Background(), 10, 0)
 	if err != nil || len(games) != 1 || games[0].MapName != "custom_map" || games[0].Campaign != "" || games[0].StartedAt != 123 || games[0].PlayerCount != 1 {
 		t.Fatalf("custom game = %+v, err = %v", games, err)
+	}
+}
+
+func TestGameHistoryMapEndAndDurationStates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stats.db")
+	store, err := openStats(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if ev, ok := parseStat("[L4D2STATS/2] mapend 3"); !ok || !ev.isMapEnd || ev.sessionCounter != 3 {
+		t.Fatalf("mapend parse = %+v, ok = %v", ev, ok)
+	}
+	for _, bad := range []string{
+		"[L4D2STATS/2] mapend 0",
+		"[L4D2STATS/2] mapend -1",
+		"[L4D2STATS/2] mapend 1 extra",
+		"[L4D2STATS/2] mapstart 1",
+	} {
+		if ev, ok := parseStat(bad); ok {
+			t.Fatalf("expected %q to fail, got %+v", bad, ev)
+		}
+	}
+
+	mapHex := hex.EncodeToString([]byte("c1m1_hotel"))
+	alice := hex.EncodeToString([]byte("Alice"))
+	// Empty mapstart -> mapend must not insert a game_sessions row.
+	store.offer("[L4D2STATS/2] mapstart 1 " + mapHex)
+	store.offer("[L4D2STATS/2] mapend 1")
+
+	// Run with mapstart -> seen -> mapend records ended_at.
+	store.offer("[L4D2STATS/2] mapstart 2 " + mapHex)
+	store.offer("[L4D2STATS/2] seen 2 76561198000000001 " + alice)
+	store.offer("[L4D2STATS/2] mapend 2")
+
+	// Run left open when a new mapstart arrives closes the previous run and keeps the new one active.
+	store.offer("[L4D2STATS/2] mapstart 3 " + mapHex)
+	store.offer("[L4D2STATS/2] seen 3 76561198000000001 " + alice)
+	store.offer("[L4D2STATS/2] mapstart 4 " + mapHex)
+	store.offer("[L4D2STATS/2] seen 4 76561198000000001 " + alice)
+
+	if err := store.close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = openStats(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.close()
+
+	// Live active run in memory.
+	store.offer("[L4D2STATS/2] mapstart 1 " + mapHex)
+	store.offer("[L4D2STATS/2] seen 1 76561198000000001 " + alice)
+
+	// Reopen via flush to ensure writeLoop committed the active run before querying.
+	if err := store.writeBatch([]statEvent{{id: 76561198000000001, name: "Alice", run: store.currentRun}}); err != nil {
+		t.Fatal(err)
+	}
+
+	games, err := store.gameSessions(context.Background(), 10, 0)
+	if err != nil || len(games) != 4 {
+		t.Fatalf("games = %+v, err = %v", games, err)
+	}
+	if !games[0].Active || games[0].EndedAt != 0 {
+		t.Fatalf("expected newest game to be active without ended_at: %+v", games[0])
+	}
+	if games[1].Active || games[1].EndedAt != 0 {
+		t.Fatalf("expected un-ended previous DB run to be inactive without ended_at: %+v", games[1])
+	}
+	if games[2].EndedAt == 0 || games[3].EndedAt == 0 {
+		t.Fatalf("expected mapstart-replaced and mapend-closed runs to have ended_at: %+v", games[2:])
+	}
+	detail, _, err := store.gameSessionDetails(context.Background(), games[0].ID)
+	if err != nil || !detail.Active || detail.EndedAt != 0 {
+		t.Fatalf("active detail = %+v, err = %v", detail, err)
+	}
+}
+
+func TestGameHistoryMigratesMissingEndedAt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	db, err := openStats(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`DROP TABLE game_sessions; CREATE TABLE game_sessions (id INTEGER PRIMARY KEY, map_name TEXT NOT NULL, map_id INTEGER REFERENCES campaign_maps(id), started_at INTEGER NOT NULL); INSERT INTO game_sessions (id, map_name, started_at) VALUES (1, 'c1m1_hotel', 100); INSERT INTO player_sessions (game_session_id, steam_id, map_name, started_at, ended_at, name) VALUES (1, 76561198000000001, 'c1m1_hotel', 100, 175, 'Alice');`); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	raw.Close()
+
+	migrated, err := openStats(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer migrated.close()
+	hasCol, err := tableHasColumn(migrated.db, "game_sessions", "ended_at")
+	if err != nil || !hasCol {
+		t.Fatalf("ended_at column missing after migration: hasCol=%v err=%v", hasCol, err)
+	}
+	games, err := migrated.gameSessions(context.Background(), 10, 0)
+	if err != nil || len(games) != 1 || games[0].EndedAt != 0 || games[0].LastActivity != 175 {
+		t.Fatalf("migrated games = %+v, err = %v", games, err)
 	}
 }

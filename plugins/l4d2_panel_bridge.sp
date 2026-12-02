@@ -87,6 +87,10 @@ public void OnMapEnd()
 			FlushPlayerStats(client);
 		}
 	}
+	if (g_iSessionCounter > 0)
+	{
+		PrintToServer("[L4D2STATS/2] mapend %d", g_iSessionCounter);
+	}
 }
 
 public Action Command_PanelConfig(int args)

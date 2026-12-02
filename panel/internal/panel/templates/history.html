@@ -29,7 +29,7 @@ nav { display: block; margin: 12px 0; }
   <header>
     <h1>Game #{{.Session.ID}}</h1>
     <p>{{.Session.MapName}}{{if .Session.Campaign}} &middot; {{.Session.Campaign}}{{end}}</p>
-    <p>{{utc .Session.StartedAt}} &middot; {{.Session.PlayerCount}} {{if eq .Session.PlayerCount 1}}player{{else}}players{{end}}</p>
+    <p>{{utc .Session.StartedAt}} &middot; {{duration .Session}} &middot; {{.Session.PlayerCount}} {{if eq .Session.PlayerCount 1}}player{{else}}players{{end}}</p>
   </header>
   <nav><a href="/history{{if gt .Page 1}}?page={{.Page}}{{end}}">Back to game history</a> &middot; <a href="/">Leaderboard</a></nav>
   <h2>Players</h2>
@@ -59,7 +59,7 @@ nav { display: block; margin: 12px 0; }
   {{range .Sessions}}
   <div class="entry">
     <a href="/history/{{.ID}}{{if gt $.Page 1}}?page={{$.Page}}{{end}}">{{.MapName}} <small>&middot; Game #{{.ID}}</small></a>
-    <p class="meta">{{if .Campaign}}{{.Campaign}} &middot; {{end}}{{utc .StartedAt}} &middot; {{.PlayerCount}} {{if eq .PlayerCount 1}}player{{else}}players{{end}}</p>
+    <p class="meta">{{if .Campaign}}{{.Campaign}} &middot; {{end}}{{utc .StartedAt}} &middot; {{duration .}} &middot; {{.PlayerCount}} {{if eq .PlayerCount 1}}player{{else}}players{{end}}</p>
   </div>
   {{else}}
   <p class="empty">No games recorded yet.</p>
