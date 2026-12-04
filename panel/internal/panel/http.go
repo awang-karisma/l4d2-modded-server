@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -61,45 +62,47 @@ func (p *panel) start() error {
 	return nil
 }
 
-func (p *panel) handler(password string) http.Handler {
+func (p *panel) handler(auth *panelAuth) http.Handler {
+	if auth == nil {
+		panic("panel auth is required")
+	}
 	assets, err := fs.Sub(web, "web/dist")
 	if err != nil {
 		panic(err)
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/status", readOnly(func(w http.ResponseWriter, _ *http.Request) {
+	apiMux := http.NewServeMux()
+	apiMux.HandleFunc("/api/status", readOnly(func(w http.ResponseWriter, _ *http.Request) {
 		status, _ := p.game.status()
 		writeJSON(w, http.StatusOK, status)
 	}))
-	mux.HandleFunc("/api/events", readOnly(p.eventsStream))
-	mux.HandleFunc("/api/console", p.mutation(p.consoleAction))
-	mux.HandleFunc("/api/logs", readOnly(func(w http.ResponseWriter, _ *http.Request) {
+	apiMux.HandleFunc("/api/events", readOnly(p.eventsStream))
+	apiMux.HandleFunc("/api/console", p.mutation(p.consoleAction))
+	apiMux.HandleFunc("/api/logs", readOnly(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, struct {
 			Lines []string `json:"lines"`
 		}{p.game.logs.snapshot()})
 	}))
-	mux.HandleFunc("/api/rankings", readOnly(p.rankings))
-	mux.HandleFunc("/api/campaigns", readOnly(p.campaigns))
-	mux.HandleFunc("/api/server", p.mutation(p.serverAction))
-	mux.HandleFunc("/api/server/stats", readOnly(p.serverStats))
-	mux.HandleFunc("/api/maps", p.readWrite(p.maps, p.mapAction))
-	mux.HandleFunc("/api/mods", p.readWrite(p.mods, p.modAction))
-	mux.HandleFunc("/api/workshop", p.readWrite(p.workshopStatus, p.workshopStart))
-	mux.HandleFunc("/api/workshop/events", readOnly(p.workshopEvents))
-	mux.HandleFunc("/api/config", p.readWrite(p.configStatus, p.configSave))
-	mux.HandleFunc("/api/public-settings", p.readWrite(p.publicSettingsGet, p.publicSettingsSave(password)))
-	mux.HandleFunc("/api/config/push", p.mutation(p.configAction(false)))
-	mux.HandleFunc("/api/config/pull", p.mutation(p.configAction(true)))
-	mux.HandleFunc("/api/commands", readOnly(p.commandsList))
-	mux.HandleFunc("/api/commands/refresh", p.mutation(p.commandsRefresh))
-	mux.HandleFunc("/api/commands/execute", p.mutation(p.commandsExecute))
-	mux.HandleFunc("/api/players", readOnly(p.playersList))
-	mux.HandleFunc("/api/admins", p.readWrite(p.adminsStatus, p.adminsMutate))
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, 404, "API endpoint not found") })
+	apiMux.HandleFunc("/api/rankings", readOnly(p.rankings))
+	apiMux.HandleFunc("/api/campaigns", readOnly(p.campaigns))
+	apiMux.HandleFunc("/api/server", p.mutation(p.serverAction))
+	apiMux.HandleFunc("/api/server/stats", readOnly(p.serverStats))
+	apiMux.HandleFunc("/api/maps", p.readWrite(p.maps, p.mapAction))
+	apiMux.HandleFunc("/api/mods", p.readWrite(p.mods, p.modAction))
+	apiMux.HandleFunc("/api/workshop", p.readWrite(p.workshopStatus, p.workshopStart))
+	apiMux.HandleFunc("/api/workshop/events", readOnly(p.workshopEvents))
+	apiMux.HandleFunc("/api/config", p.readWrite(p.configStatus, p.configSave))
+	apiMux.HandleFunc("/api/public-settings", p.readWrite(p.publicSettingsGet, p.publicSettingsSave))
+	apiMux.HandleFunc("/api/config/push", p.mutation(p.configAction(false)))
+	apiMux.HandleFunc("/api/config/pull", p.mutation(p.configAction(true)))
+	apiMux.HandleFunc("/api/commands", readOnly(p.commandsList))
+	apiMux.HandleFunc("/api/commands/refresh", p.mutation(p.commandsRefresh))
+	apiMux.HandleFunc("/api/commands/execute", p.mutation(p.commandsExecute))
+	apiMux.HandleFunc("/api/players", readOnly(p.playersList))
+	apiMux.HandleFunc("/api/admins", p.readWrite(p.adminsStatus, p.adminsMutate))
+	apiMux.HandleFunc("/api", func(w http.ResponseWriter, _ *http.Request) { writeError(w, http.StatusNotFound, "API endpoint not found") })
+	apiMux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, http.StatusNotFound, "API endpoint not found") })
 	files := http.FileServerFS(assets)
-	mux.Handle("/", files)
 
-	passwordHash := sha256.Sum256([]byte(password))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
@@ -120,24 +123,98 @@ func (p *panel) handler(password string) http.Handler {
 				return
 			}
 		}
-		if settings.Enabled && password == "" {
-			writeError(w, http.StatusForbidden, "a panel password is required when public routing is enabled")
+		if auth.oidc != nil && !equalAuthority(r.Host, auth.oidc.originAuthority) {
+			http.NotFound(w, r)
 			return
 		}
-		if password == "" && !loopbackHost(r.Host) {
-			writeError(w, http.StatusForbidden, "only localhost is allowed without a panel password")
+		if r.URL.RawPath != "" || strings.Contains(r.URL.Path, "\\") || (r.URL.Path != "/api/" && r.URL.Path != path.Clean(r.URL.Path)) {
+			http.NotFound(w, r)
 			return
 		}
-		if password != "" {
-			user, supplied, ok := r.BasicAuth()
-			hash := sha256.Sum256([]byte(supplied))
-			if !ok || subtle.ConstantTimeCompare(hash[:], passwordHash[:]) != 1 || user != "admin" {
-				w.Header().Set("WWW-Authenticate", `Basic realm="L4D2 panel", charset="UTF-8"`)
-				writeError(w, http.StatusUnauthorized, "sign in as admin")
+		if r.URL.Path == "/auth" || strings.HasPrefix(r.URL.Path, "/auth/") {
+			if auth.oidc == nil {
+				http.NotFound(w, r)
 				return
 			}
+			switch r.URL.Path {
+			case "/auth/login":
+				if r.Method != http.MethodGet {
+					methodError(w, "GET")
+					return
+				}
+				auth.oidc.handleLogin(w, r)
+			case "/auth/callback":
+				if r.Method != http.MethodGet {
+					methodError(w, "GET")
+					return
+				}
+				auth.oidc.handleCallback(w, r)
+			case "/auth/logout":
+				if r.Method != http.MethodPost {
+					methodError(w, "POST")
+					return
+				}
+				auth.oidc.handleLogout(w, r)
+			default:
+				http.NotFound(w, r)
+			}
+			return
 		}
-		mux.ServeHTTP(w, r)
+
+		isAPI := r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/")
+		if auth.oidc != nil {
+			if r.URL.Path == "/api/auth" {
+				if r.Method != http.MethodGet {
+					methodError(w, "GET")
+					return
+				}
+				_, authenticated := auth.oidc.lookupSession(r)
+				writeJSON(w, http.StatusOK, authStatusResponse{Mode: "oidc", Authenticated: authenticated})
+				return
+			}
+			if isAPI {
+				sess, ok := auth.oidc.lookupSession(r)
+				if !ok {
+					writeError(w, http.StatusUnauthorized, "sign in as admin")
+					return
+				}
+				ctx, cleanup := auth.oidc.sessionContext(r.Context(), sess)
+				defer cleanup()
+				apiMux.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				methodError(w, "GET, HEAD")
+				return
+			}
+			files.ServeHTTP(w, r)
+			return
+		}
+
+		user, supplied, ok := r.BasicAuth()
+		hash := sha256.Sum256([]byte(supplied))
+		if !ok || subtle.ConstantTimeCompare(hash[:], auth.basicDigest[:]) != 1 || user != "admin" {
+			w.Header().Set("WWW-Authenticate", `Basic realm="L4D2 panel", charset="UTF-8"`)
+			writeError(w, http.StatusUnauthorized, "sign in as admin")
+			return
+		}
+		if r.URL.Path == "/api/auth" {
+			if r.Method != http.MethodGet {
+				methodError(w, "GET")
+				return
+			}
+			writeJSON(w, http.StatusOK, authStatusResponse{Mode: "basic", Authenticated: true})
+			return
+		}
+		if isAPI {
+			apiMux.ServeHTTP(w, r)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			methodError(w, "GET, HEAD")
+			return
+		}
+		files.ServeHTTP(w, r)
 	})
 }
 
@@ -461,7 +538,6 @@ func (p *panel) eventsStream(w http.ResponseWriter, r *http.Request) {
 	controller := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")
-	w.Header().Set("Cache-Control", "no-cache")
 
 	writeRaw := func(msg string) bool {
 		if err := controller.SetWriteDeadline(time.Now().Add(eventsWriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {

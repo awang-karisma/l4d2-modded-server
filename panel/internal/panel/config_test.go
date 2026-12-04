@@ -120,11 +120,12 @@ func TestConfigBridgeProcess(t *testing.T) {
 	}
 	defer s.stop(false)
 	p := &panel{game: s, stats: stats}
-	handler := p.handler("")
+	handler := p.handler(newBasicAuth("secret"))
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, "http://localhost/api/config"+path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
+		r.SetBasicAuth("admin", "secret")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		return w

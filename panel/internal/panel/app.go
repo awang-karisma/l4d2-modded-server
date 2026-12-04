@@ -25,6 +25,10 @@ func env(key, fallback string) string {
 func Run() (result error) {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
+	auth, generatedPassword, err := loadPanelAuth(os.Getenv, newAuthHTTPClient())
+	if err != nil {
+		return fmt.Errorf("configure panel authentication: %w", err)
+	}
 	launch, err := readLaunchConfig()
 	if err != nil {
 		return fmt.Errorf("resolve game launch paths: %w", err)
@@ -57,7 +61,7 @@ func Run() (result error) {
 	p.startWorkshopWorker()
 	go game.pollQuery(ctx, launch.rconTarget())
 	httpServer := &http.Server{
-		Handler:           p.handler(os.Getenv("PANEL_PASSWORD")),
+		Handler:           p.handler(auth),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 4 * time.Second,
 		ReadTimeout:       8 * time.Second,
@@ -68,6 +72,9 @@ func Run() (result error) {
 	serve := make(chan error, 1)
 	go func() { serve <- httpServer.Serve(listener) }()
 	log.Printf("L4D2 dashboard listening on %s", listener.Addr())
+	if generatedPassword != "" {
+		log.Printf("L4D2 dashboard generated Basic Auth password for admin: %s", generatedPassword)
+	}
 	select {
 	case <-ctx.Done():
 	case err := <-serve:

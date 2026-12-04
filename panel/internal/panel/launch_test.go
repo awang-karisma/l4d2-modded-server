@@ -36,7 +36,7 @@ func TestNativeLaunchIntegration(t *testing.T) {
 		"BIND_IP": "127.0.0.1", "PORT": "27017", "CLIENT_PORT": "27007", "MAXPLAYERS": "12", "TICKRATE": "60", "GAMEMODE": "realism", "START_MAP": "c1m1_hotel", "SV_LAN": "TrUe",
 		"EXTRA_ARGS": "+test   $(touch\tfixture-shell-ran)\n+fixture_extra secret-token",
 		"HOSTNAME":   "test\";sv_cheats 1\r\n\\", "RCON_PASSWORD": "rcon-fixture", "SV_PASSWORD": "server-fixture", "SV_REGION": "3", "SV_STEAMGROUP": "42", "SV_STEAMGROUP_EXCLUSIVE": "1", "Z_DIFFICULTY": "Hard", "SV_GAMETYPES": "coop,realism",
-		"SM_ADMINS": "STEAM_1:0:11,STEAM_1:0:22\tSTEAM_1:0:22", "PANEL_PASSWORD": "panel-fixture",
+		"SM_ADMINS": "STEAM_1:0:11,STEAM_1:0:22\tSTEAM_1:0:22", "PANEL_PASSWORD": "panel-fixture", "PANEL_OIDC_CLIENT_SECRET": "oidc-secret-fixture",
 	} {
 		t.Setenv(name, value)
 	}
@@ -88,7 +88,7 @@ func TestNativeLaunchIntegration(t *testing.T) {
 
 	file(t, launch.binary, []byte(`#!/bin/sh
 set -eu
-[ -z "${PANEL_PASSWORD:-}" ] || exit 9
+[ -z "${PANEL_PASSWORD:-}" ] && [ -z "${PANEL_OIDC_CLIENT_SECRET:-}" ] || exit 9
 pwd -P > fixture-cwd
 printf '%s\n' "$@" > fixture-argv
 printf '%s\n' 'fixture ready'
@@ -131,7 +131,7 @@ done
 	s := &supervisor{launch: launch, state: "stopped"}
 	t.Cleanup(func() { _ = s.stop(false) })
 	p := &panel{game: s, gameDir: game, modsDir: mods, operation: make(chan struct{}, 1), ctx: t.Context()}
-	handler := p.handler("")
+	handler := p.handler(newBasicAuth("secret"))
 	request := func(path, body string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		method := http.MethodGet
@@ -140,6 +140,7 @@ done
 		}
 		r := httptest.NewRequest(method, "http://localhost/api/"+path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
+		r.SetBasicAuth("admin", "secret")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		if w.Code != want {
@@ -231,7 +232,7 @@ done
 	request("server", `{"action":"restart"}`, 204)
 	assertLink("addons/sourcemod/plugins/play.smx", filepath.Join(mods, "sourcemod/plugins/play.smx"))
 	maps("bundled_map", "c1m1_hotel", "custom_map", "foreign_map")
-	if logs := request("logs", "", 200).Body.String(); strings.Contains(logs, "secret-token") || strings.Contains(logs, "rcon-fixture") || strings.Contains(logs, "panel-fixture") {
+	if logs := request("logs", "", 200).Body.String(); strings.Contains(logs, "secret-token") || strings.Contains(logs, "rcon-fixture") || strings.Contains(logs, "panel-fixture") || strings.Contains(logs, "oidc-secret-fixture") {
 		t.Fatal("launch secrets appeared in dashboard logs")
 	}
 

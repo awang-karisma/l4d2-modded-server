@@ -94,50 +94,44 @@ func (p *panel) publicSettingsGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s)
 }
 
-func (p *panel) publicSettingsSave(password string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var s publicSettings
-		if !decodeBody(w, r, &s) {
-			return
-		}
-		if s.Scheme != "http" && s.Scheme != "https" {
-			writeError(w, 400, "scheme must be http or https")
-			return
-		}
-		if (s.PanelHost != "" && !validAuthority(s.PanelHost)) || (s.PublicHost != "" && !validAuthority(s.PublicHost)) || (s.MOTDHTTPHost != "" && !validAuthority(s.MOTDHTTPHost)) {
-			writeError(w, 400, "invalid host authority")
-			return
-		}
-		if s.Enabled && (!validAuthority(s.PanelHost) || !validAuthority(s.PublicHost) || equalAuthority(s.PanelHost, s.PublicHost)) {
-			writeError(w, 400, "distinct panel and public hosts are required")
-			return
-		}
-		if s.MOTDHTTPHost != "" && equalAuthority(s.PanelHost, s.MOTDHTTPHost) {
-			writeError(w, 400, "MOTD HTTP host must differ from the panel host")
-			return
-		}
-		if s.Enabled && !equalAuthority(r.Host, s.PanelHost) {
-			writeError(w, 400, "open the panel using the configured panel host before enabling it")
-			return
-		}
-		if s.Enabled && password == "" {
-			writeError(w, 400, "a panel password is required to enable the public leaderboard")
-			return
-		}
-		if p.stats == nil {
-			writeError(w, 503, "public settings unavailable")
-			return
-		}
-		data, err := json.Marshal(s)
-		if err == nil {
-			_, err = p.stats.db.Exec(`INSERT INTO public_settings(id,settings) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET settings=excluded.settings`, string(data))
-		}
-		if err != nil {
-			writeError(w, 500, "could not save public settings")
-			return
-		}
-		writeJSON(w, 200, s)
+func (p *panel) publicSettingsSave(w http.ResponseWriter, r *http.Request) {
+	var s publicSettings
+	if !decodeBody(w, r, &s) {
+		return
 	}
+	if s.Scheme != "http" && s.Scheme != "https" {
+		writeError(w, 400, "scheme must be http or https")
+		return
+	}
+	if (s.PanelHost != "" && !validAuthority(s.PanelHost)) || (s.PublicHost != "" && !validAuthority(s.PublicHost)) || (s.MOTDHTTPHost != "" && !validAuthority(s.MOTDHTTPHost)) {
+		writeError(w, 400, "invalid host authority")
+		return
+	}
+	if s.Enabled && (!validAuthority(s.PanelHost) || !validAuthority(s.PublicHost) || equalAuthority(s.PanelHost, s.PublicHost)) {
+		writeError(w, 400, "distinct panel and public hosts are required")
+		return
+	}
+	if s.MOTDHTTPHost != "" && equalAuthority(s.PanelHost, s.MOTDHTTPHost) {
+		writeError(w, 400, "MOTD HTTP host must differ from the panel host")
+		return
+	}
+	if s.Enabled && !equalAuthority(r.Host, s.PanelHost) {
+		writeError(w, 400, "open the panel using the configured panel host before enabling it")
+		return
+	}
+	if p.stats == nil {
+		writeError(w, 503, "public settings unavailable")
+		return
+	}
+	data, err := json.Marshal(s)
+	if err == nil {
+		_, err = p.stats.db.Exec(`INSERT INTO public_settings(id,settings) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET settings=excluded.settings`, string(data))
+	}
+	if err != nil {
+		writeError(w, 500, "could not save public settings")
+		return
+	}
+	writeJSON(w, 200, s)
 }
 
 func (s publicSettings) motdURL() string {

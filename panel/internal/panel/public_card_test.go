@@ -54,7 +54,7 @@ func TestPublicPlayerCards(t *testing.T) {
 	}
 
 	p := &panel{stats: stats, game: &supervisor{state: "stopped"}, ctx: ctx}
-	h := p.handler("secret")
+	h := p.handler(newBasicAuth("secret"))
 	settings, _ := json.Marshal(publicSettings{Enabled: true, PanelHost: "panel.example", PublicHost: "scores.example", Scheme: "https", MOTDHTTPHost: "motd.example"})
 	setup := httptest.NewRequest(http.MethodPost, "http://panel.example/api/public-settings", bytes.NewReader(settings))
 	setup.Header.Set("Content-Type", "application/json")

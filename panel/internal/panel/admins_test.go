@@ -320,9 +320,10 @@ func TestBridgePlayerSteam64AndTimeout(t *testing.T) {
 func TestAdminsHTTPEndpoints(t *testing.T) {
 	// 1. 503 when stats is nil
 	pNoStats := &panel{game: &supervisor{state: "stopped"}, operation: make(chan struct{}, 1), ctx: t.Context()}
-	hNoStats := pNoStats.handler("")
+	hNoStats := pNoStats.handler(newBasicAuth("secret"))
 	r := httptest.NewRequest(http.MethodGet, "/api/admins", nil)
 	r.Host = "localhost"
+	r.SetBasicAuth("admin", "secret")
 	w := httptest.NewRecorder()
 	hNoStats.ServeHTTP(w, r)
 	if w.Code != http.StatusServiceUnavailable {
@@ -396,12 +397,13 @@ done
 	sup := newSupervisor(launch, stats)
 	t.Cleanup(func() { _ = sup.stop(false) })
 	p := &panel{game: sup, stats: stats, gameDir: gameDir, modsDir: launch.modsDir, operation: make(chan struct{}, 1), ctx: t.Context()}
-	handler := p.handler("")
+	handler := p.handler(newBasicAuth("secret"))
 
 	req := func(method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
+		r.SetBasicAuth("admin", "secret")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		return w

@@ -6,7 +6,7 @@ Modded Left 4 Dead 2 dedicated server extending [`sourceservers/left4dead2`](htt
 
 ```bash
 cp .env.example .env
-# Edit .env (set PANEL_PASSWORD, RCON_PASSWORD, HOSTNAME, SM_ADMINS, L4D2_UID/L4D2_GID, etc.)
+# Edit .env (set PANEL_OIDC_* or PANEL_PASSWORD, RCON_PASSWORD, HOSTNAME, SM_ADMINS, L4D2_UID/L4D2_GID, etc.)
 docker compose up -d --build
 ```
 
@@ -26,7 +26,8 @@ docker compose down            # Stop and remove container (keeps l4d2_data and 
 ## Web Dashboard & Authentication
 
 - The dashboard is published on **localhost only**: `127.0.0.1:${PANEL_PORT:-8080}:8080` (`http://127.0.0.1:8080`).
-- **HTTP Basic Auth:** Set `PANEL_PASSWORD` in `.env` to enable authentication. The username is `admin` and the password is your `PANEL_PASSWORD`. Leave `PANEL_PASSWORD` empty only for local-only unauthenticated use.
+- **OpenID Connect (OIDC):** Set all five of `PANEL_OIDC_ISSUER`, `PANEL_OIDC_CLIENT_ID`, `PANEL_OIDC_CLIENT_SECRET`, `PANEL_OIDC_ALLOWED_SUBJECTS`, and `PANEL_OIDC_ORIGIN` in `.env` to require OAuth2/OIDC login for allowlisted `sub` subjects. Register `<PANEL_OIDC_ORIGIN>/auth/callback` as the exact callback URL. Setting any `PANEL_OIDC_*` variable disables Basic Auth and requires all five to be valid.
+- **HTTP Basic Auth fallback:** When all five `PANEL_OIDC_*` variables are empty, the panel uses HTTP Basic Auth with username `admin` and `PANEL_PASSWORD`. If `PANEL_PASSWORD` is also empty, the panel generates a fresh password on startup and logs it once to the operator console (`docker compose logs l4d2`). There is no anonymous management mode.
 - **Remote access (SSH tunnel):** Keep port `8080` bound to `127.0.0.1` and forward it over SSH:
   ```bash
   ssh -N -L 8080:127.0.0.1:8080 user@your-server
@@ -35,11 +36,11 @@ docker compose down            # Stop and remove container (keeps l4d2_data and 
 
 ### Public leaderboard and in-game MOTD
 
-The public leaderboard is disabled by default. To enable it, first set a nonempty `PANEL_PASSWORD` and recreate the container. Configure a reverse proxy with two distinct hostnames: one for the authenticated panel and one for the public leaderboard. The default Compose port binding stays on `127.0.0.1`, so a proxy on the Docker host can forward both hosts to `127.0.0.1:${PANEL_PORT:-8080}`. Forward the original `Host` header unchanged; forwarded-host headers are deliberately ignored. Terminate TLS at the proxy and protect the panel with HTTPS. Never expose the no-password panel through a reverse proxy: its local-only Host check is not a substitute for authentication.
+The public leaderboard is disabled by default. Configure a reverse proxy with two distinct hostnames: one for the authenticated panel and one for the public leaderboard. The default Compose port binding stays on `127.0.0.1`, so a proxy on the Docker host can forward both hosts to `127.0.0.1:${PANEL_PORT:-8080}`. Forward the original `Host` header unchanged; forwarded-host headers are deliberately ignored. Terminate TLS at the proxy and protect the panel with HTTPS.
 
 When TLS terminates at the proxy, panel mutations require a browser that sends the standard `Sec-Fetch-Site: same-origin` header. Forwarded scheme headers are not trusted; older browsers that omit Fetch Metadata can view the panel but cannot save changes through such a proxy.
 
-Open the panel through its intended hostname, then enter that exact authority and the leaderboard authority in the public settings and enable it. Include a port only if browsers actually send it in the Host header (for example, `scores.example.com:8443`); hostnames are case-insensitive, but ports must match exactly. The two authorities must differ. The scheme selects the public URL, not the listener's TLS configuration. Routing changes immediately: the public host serves the leaderboard and game history, while the panel host still requires Basic Auth; other hosts return 404. Changing the panel hostname requires disabling the feature, opening the panel through the new hostname, and enabling it again. Configure DNS and proxy routes first. Direct-IP and localhost access do not bypass the configured host restrictions.
+Open the panel through its intended hostname (matching `PANEL_OIDC_ORIGIN` when OIDC is enabled), then enter that exact authority and the leaderboard authority in the public settings and enable it. Include a port only if browsers actually send it in the Host header (for example, `scores.example.com:8443`); hostnames are case-insensitive, but ports must match exactly. The two authorities must differ. The scheme selects the public URL, not the listener's TLS configuration. Routing changes immediately: the public host serves the leaderboard and game history, while the panel host still requires authentication; other hosts return 404. Changing the panel hostname requires disabling the feature, opening the panel through the new hostname, and enabling it again. Configure DNS and proxy routes first. Direct-IP and localhost access do not bypass the configured host restrictions.
 
 The public and optional MOTD HTTP hosts serve the leaderboard at `/`, a paginated game history at `/history`, and individual recorded games at `/history/<id>`. Configure the proxy to forward all three paths on both hosts. Only GET and HEAD are accepted. A game is a recorded map run; game history and details show its duration and the recorded statistics for each player. Older per-player rows without a reliable shared game identity remain in rankings but are not grouped retroactively. Times in game history are UTC.
 
@@ -53,7 +54,7 @@ For L4D2's direct MOTD URL, configure the optional MOTD HTTP host in public sett
 
 HTTP is unencrypted and unauthenticated: anyone on the network can observe or alter the MOTD (including through a man-in-the-middle attack). Publish only information intended to be public, and do not enter credentials into an HTTP MOTD. Keep the authenticated panel exclusively behind HTTPS. Configure the proxy's HTTP listener to accept only the configured MOTD/public leaderboard authority and reject requests with the panel authority or any unknown `Host`; do not forward a catch-all HTTP virtual host to the application. The `Host` header is attacker-controlled: an attacker can send the panel authority to the HTTP listener regardless of the URL or DNS name used. The application receives proxied HTTP requests and cannot determine whether the original connection used TLS, so application host routing alone cannot enforce HTTPS for the panel.
 
-Settings persist in `/data/rankings.db`, independently of container recreation. If a stored hostname or lost proxy configuration locks you out, stop the container, back up the database (including any SQLite WAL files), and use SQLite on the stopped database to run `DELETE FROM public_settings WHERE id=1;`. Restart the container to restore the default disabled routing, then correct the proxy and settings. The database is in the Compose `l4d2_data` volume; `docker volume inspect` shows its host mountpoint. Removing `PANEL_PASSWORD` while public routing is enabled blocks panel access rather than disabling authentication; restore the password or use the recovery procedure.
+Settings persist in `/data/rankings.db`, independently of container recreation. If a stored hostname, OIDC origin mismatch, or lost proxy configuration locks you out, align `PANEL_OIDC_ORIGIN` and callback registration with the stored panel authority, or stop the container, back up the database (including any SQLite WAL files), and use SQLite on the stopped database to run `DELETE FROM public_settings WHERE id=1;`. Restart the container to restore the default disabled routing, then correct the proxy and settings. The database is in the Compose `l4d2_data` volume; `docker volume inspect` shows its host mountpoint.
 
 ### Dashboard development
 
@@ -68,7 +69,7 @@ go test ./...
 go build ./cmd/l4d2-panel
 ```
 
-For frontend development, run `pnpm dev` in `panel/frontend`; Vite proxies `/api` (including the event streams) to the panel at `http://127.0.0.1:8080`. The production Docker build performs the frontend build automatically before compiling the panel. No Node.js runtime is needed in the final image.
+For frontend development, run `pnpm dev` in `panel/frontend`; Vite proxies `/api` and `/auth` to the panel at `http://127.0.0.1:8080`. The production Docker build performs the frontend build automatically before compiling the panel. No Node.js runtime is needed in the final image.
 
 ## Host Permissions (`L4D2_UID` / `L4D2_GID`) & `/data` Volume
 
@@ -152,7 +153,7 @@ On first initialization only, the database seeds built-in CVar defaults, overrid
 
 Treat `sv_pure` as startup-only: configure it in `config/server.cfg` before starting the server. It is not managed by the dashboard or SourceMod runtime bridge.
 
-Keep secrets such as `PANEL_PASSWORD`, `RCON_PASSWORD`, and `SV_PASSWORD` in the environment, not runtime settings or checked-in configuration. The runtime configuration API does not expose secrets. SourceMod admins remain managed through `config/admins_simple.ini` and `SM_ADMINS`; third-party plugin configs and other static files remain managed in their existing host directories, not by runtime settings.
+Keep secrets such as `PANEL_PASSWORD`, `PANEL_OIDC_CLIENT_SECRET`, `RCON_PASSWORD`, and `SV_PASSWORD` in the environment, not runtime settings or checked-in configuration. The runtime configuration API does not expose secrets. SourceMod admins remain managed through `config/admins_simple.ini` and `SM_ADMINS`; third-party plugin configs and other static files remain managed in their existing host directories, not by runtime settings.
 
 The map catalog and map change commands are handled natively in `l4d2-panel` (Go). The Maps page combines name/source search with an **All maps**, **Built-in**, **Downloaded**, or **Other loose maps** filter. Known official campaign map names found as loose files in the base game, `left4dead2_dlc*`, or `update/maps` directories are labeled built-in, including DLC and update campaigns. Maps found inside installed add-on VPKs, including panel-downloaded Workshop VPKs after they are loaded, are labeled downloaded. Other loose maps are listed separately because their origin is unknown; they may be manually installed or official maps not in the known-name list. Classification of loose files is based on the filename, not file contents or verified provenance, so a replacement using an official name is indistinguishable from the original. Duplicate map names are matched case-insensitively and retain the first discovered source.
 

@@ -15,7 +15,6 @@ export async function api(endpoint, body) {
     ...(post ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
   });
   if (response.status === 204) return;
-  if (response.status === 401) throw new Error('Sign in as admin by reloading the dashboard.');
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
     const error = new Error(payload?.error || `HTTP ${response.status}`);
@@ -25,7 +24,7 @@ export async function api(endpoint, body) {
   return response.json();
 }
 
-export function createPanel(view) {
+export function createPanel(view, { onUnauthorized, recheckAuth } = {}) {
   const [data, setData] = createStore({});
   const [errors, setErrors] = createStore({});
   const [loading, setLoading] = createStore({});
@@ -38,6 +37,14 @@ export function createPanel(view) {
   const latest = new Map();
   const running = () => !errors.status && data.status?.state === 'running';
   const setPayload = (endpoint, payload) => setData(endpoint, reconcile(payload));
+  async function request(endpoint, body) {
+    try {
+      return await api(endpoint, body);
+    } catch (error) {
+      if (error?.status === 401) onUnauthorized?.();
+      throw error;
+    }
+  }
   function load(endpoint, params) {
     const query = params ? new URLSearchParams(
       Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== '')
@@ -50,7 +57,7 @@ export function createPanel(view) {
     setLoading(endpoint, true);
     const promise = (async () => {
       try {
-        const payload = await api(target);
+        const payload = await request(target);
         if (latest.get(endpoint) === seq) {
           setPayload(endpoint, payload);
           setErrors(endpoint, undefined);
@@ -75,7 +82,7 @@ export function createPanel(view) {
     const ledger = focused?.closest('.ledger');
     const focusScope = ledger?.closest('section') || ledger;
     setBusy(true); feedback(waiting, 'wait');
-    try { await api(endpoint, body); feedback(success, ''); await Promise.all(refreshEndpoints.map(refresh)); }
+    try { await request(endpoint, body); feedback(success, ''); await Promise.all(refreshEndpoints.map(refresh)); }
     catch (error) { feedback(errorText(error), 'error'); if (endpoint === 'server') await refresh('status'); }
     finally {
       setBusy(false);
@@ -97,7 +104,7 @@ export function createPanel(view) {
         if (data.maps || view() === 'maps') refresh('maps');
         if (view() === 'server') refresh('server/stats');
       });
-      source.addEventListener('error', () => setErrors('status', 'Event stream disconnected. Reconnecting…'));
+      source.addEventListener('error', () => { setErrors('status', 'Event stream disconnected. Reconnecting…'); recheckAuth?.(); });
       source.addEventListener('status', event => {
         const status = JSON.parse(event.data);
         const fingerprint = JSON.stringify([status?.state, status?.query_reachable, status?.map, status?.players, status?.humans, status?.bots, status?.connects, status?.map_changes]);
@@ -124,7 +131,7 @@ export function createPanel(view) {
       setWorkshopConnection('connecting');
       const source = workshopSource = new EventSource('/api/workshop/events');
       source.addEventListener('open', () => { setWorkshopConnection('connected'); seenWorkshopInstalls.clear(); });
-      source.addEventListener('error', () => setWorkshopConnection('reconnecting'));
+      source.addEventListener('error', () => { setWorkshopConnection('reconnecting'); recheckAuth?.(); });
       source.addEventListener('snapshot', event => {
         try {
           const snapshot = JSON.parse(event.data);
@@ -145,7 +152,10 @@ export function createPanel(view) {
     eventsSource?.close(); eventsSource = undefined;
     workshopSource?.close(); workshopSource = undefined;
   }
-  onMount(() => { connect(); window.addEventListener('pagehide', disconnect); window.addEventListener('pageshow', connect); });
-  onCleanup(() => { disconnect(); window.removeEventListener('pagehide', disconnect); window.removeEventListener('pageshow', connect); });
-  return { data, setPayload, errors, setErrors, loading, api, load, refresh, action, busy, setBusy, running, commandExecuting, setCommandExecuting, consoleFilter, setConsoleFilter, consoleAutoscroll, setConsoleAutoscroll, workshopConnection, clearLogs: () => setData('logs', { lines: [] }) };
+  function handlePageShow(event) {
+    if (!event.persisted) connect();
+  }
+  onMount(() => { connect(); window.addEventListener('pagehide', disconnect); window.addEventListener('pageshow', handlePageShow); });
+  onCleanup(() => { disconnect(); window.removeEventListener('pagehide', disconnect); window.removeEventListener('pageshow', handlePageShow); });
+  return { data, setPayload, errors, setErrors, loading, api: request, load, refresh, action, busy, setBusy, running, commandExecuting, setCommandExecuting, consoleFilter, setConsoleFilter, consoleAutoscroll, setConsoleAutoscroll, workshopConnection, clearLogs: () => setData('logs', { lines: [] }) };
 }

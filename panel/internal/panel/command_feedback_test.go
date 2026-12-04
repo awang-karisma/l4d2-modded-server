@@ -111,11 +111,12 @@ func TestCommandFeedbackSecretRedaction(t *testing.T) {
 
 func TestCommandFeedbackHTTPIntegration(t *testing.T) {
 	s, _, c, pipe := feedbackFixture(t)
-	h := (&panel{game: s, ctx: t.Context()}).handler("")
+	h := (&panel{game: s, ctx: t.Context()}).handler(newBasicAuth("secret"))
 	post := func(ctx context.Context, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)).WithContext(ctx)
 		req.Header.Set("Content-Type", "application/json")
 		req.Host = "localhost"
+		req.SetBasicAuth("admin", "secret")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		return w

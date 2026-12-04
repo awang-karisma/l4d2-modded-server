@@ -19,7 +19,7 @@ func TestPublicLeaderboardRouting(t *testing.T) {
 	}
 	defer stats.close()
 	p := &panel{stats: stats, game: &supervisor{state: "stopped"}, ctx: t.Context()}
-	h := p.handler("secret")
+	h := p.handler(newBasicAuth("secret"))
 	request := func(host, path, method string, body []byte, auth bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "http://"+host+path, bytes.NewReader(body))
 		r.RemoteAddr = "127.0.0.1:1234"
@@ -47,7 +47,7 @@ func TestPublicLeaderboardRouting(t *testing.T) {
 	if w := request("motd.example", "/", http.MethodGet, nil, false); w.Code != 200 || !strings.Contains(w.Body.String(), "&lt;script&gt;") {
 		t.Fatalf("MOTD public: %d %s", w.Code, w.Body.String())
 	}
-	for _, path := range []string{"/api/status", "/api/rankings", "/api/public-settings", "/index.html"} {
+	for _, path := range []string{"/api/status", "/api/rankings", "/api/public-settings", "/api/auth", "/auth/login", "/auth/callback", "/index.html"} {
 		if w := request("motd.example", path, http.MethodGet, nil, true); w.Code != 404 {
 			t.Fatalf("MOTD host exposed %s: %d", path, w.Code)
 		}
@@ -66,14 +66,25 @@ func TestPublicLeaderboardRouting(t *testing.T) {
 	if w.Code != 401 {
 		t.Fatalf("forwarded host bypass: %d", w.Code)
 	}
-	noPassword := p.handler("")
+	fallbackAuth, generatedPassword, err := loadPanelAuth(func(string) string { return "" }, nil)
+	if err != nil || generatedPassword == "" {
+		t.Fatalf("loadPanelAuth fallback: %v", err)
+	}
+	fallbackHandler := p.handler(fallbackAuth)
 	r = httptest.NewRequest(http.MethodGet, "http://panel.example/api/status", nil)
 	w = httptest.NewRecorder()
-	noPassword.ServeHTTP(w, r)
-	if w.Code != 403 {
-		t.Fatalf("removed password: %d", w.Code)
+	fallbackHandler.ServeHTTP(w, r)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("fallback unauthenticated: %d", w.Code)
 	}
-	for _, path := range []string{"/api/status", "/api/rankings", "/api/public-settings", "/index.html"} {
+	r = httptest.NewRequest(http.MethodGet, "http://panel.example/api/status", nil)
+	r.SetBasicAuth("admin", generatedPassword)
+	w = httptest.NewRecorder()
+	fallbackHandler.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("fallback authenticated: %d %s", w.Code, w.Body.String())
+	}
+	for _, path := range []string{"/api/status", "/api/rankings", "/api/public-settings", "/api/auth", "/auth/login", "/auth/callback", "/index.html"} {
 		if w := request("scores.example", path, http.MethodGet, nil, false); w.Code != 404 {
 			t.Fatalf("public %s: %d", path, w.Code)
 		}
@@ -110,7 +121,7 @@ func TestPublicGameHistory(t *testing.T) {
 	}
 	defer stats.close()
 	p := &panel{stats: stats, game: &supervisor{state: "stopped"}, ctx: t.Context()}
-	h := p.handler("secret")
+	h := p.handler(newBasicAuth("secret"))
 	request := func(host, path, method string, body []byte, auth bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "http://"+host+path, bytes.NewReader(body))
 		r.RemoteAddr = "127.0.0.1:1234"

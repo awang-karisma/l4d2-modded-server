@@ -349,7 +349,7 @@ func (s *supervisor) start() error {
 	cmd.Dir = s.launch.serverDir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	for _, variable := range os.Environ() {
-		if !strings.HasPrefix(variable, "PANEL_PASSWORD=") {
+		if !strings.HasPrefix(variable, "PANEL_PASSWORD=") && !strings.HasPrefix(variable, "PANEL_OIDC_") {
 			cmd.Env = append(cmd.Env, variable)
 		}
 	}

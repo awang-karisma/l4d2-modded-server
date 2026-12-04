@@ -29,18 +29,19 @@ func TestRequestGuards(t *testing.T) {
 		name, host, password, supplied, origin, site, media string
 		status                                              int
 	}{
-		{name: "localhost with port", host: "localhost:8080", status: 200},
-		{name: "literal IPv4", host: "127.0.0.1:8080", status: 200},
-		{name: "literal IPv6", host: "[::1]:8080", status: 200},
-		{name: "rebinding host", host: "external.example", status: 403},
+		{name: "localhost without credentials", host: "localhost:8080", password: "secret", status: 401},
+		{name: "literal IPv4 without credentials", host: "127.0.0.1:8080", password: "secret", status: 401},
+		{name: "literal IPv6 without credentials", host: "[::1]:8080", password: "secret", status: 401},
+		{name: "custom host without credentials", host: "external.example", password: "secret", status: 401},
 		{name: "mismatched auth", host: "external.example", password: "secret", supplied: "wrong", status: 401},
+		{name: "auth with loopback host", host: "localhost:8080", password: "secret", supplied: "secret", status: 200},
 		{name: "auth with custom host", host: "external.example", password: "secret", supplied: "secret", status: 200},
-		{name: "wrong origin scheme", host: "localhost:8080", origin: "https://localhost:8080", media: "application/json", status: 403},
-		{name: "wrong origin port", host: "localhost:8080", origin: "http://localhost:8081", media: "application/json", status: 403},
-		{name: "cross-site", host: "localhost:8080", site: "cross-site", media: "application/json", status: 403},
-		{name: "cross-origin same-site", host: "localhost:8080", site: "same-site", media: "application/json", status: 403},
-		{name: "form mutation", host: "localhost:8080", media: "text/plain", status: 415},
-		{name: "same origin allowed", host: "localhost:8080", origin: "http://localhost:8080", site: "same-origin", media: "application/json", status: 400},
+		{name: "wrong origin scheme", host: "localhost:8080", password: "secret", supplied: "secret", origin: "https://localhost:8080", media: "application/json", status: 403},
+		{name: "wrong origin port", host: "localhost:8080", password: "secret", supplied: "secret", origin: "http://localhost:8081", media: "application/json", status: 403},
+		{name: "cross-site", host: "localhost:8080", password: "secret", supplied: "secret", site: "cross-site", media: "application/json", status: 403},
+		{name: "cross-origin same-site", host: "localhost:8080", password: "secret", supplied: "secret", site: "same-site", media: "application/json", status: 403},
+		{name: "form mutation", host: "localhost:8080", password: "secret", supplied: "secret", media: "text/plain", status: 415},
+		{name: "same origin allowed", host: "localhost:8080", password: "secret", supplied: "secret", origin: "http://localhost:8080", site: "same-origin", media: "application/json", status: 400},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "/api/status", nil)
@@ -59,9 +60,12 @@ func TestRequestGuards(t *testing.T) {
 				r.SetBasicAuth("admin", test.supplied)
 			}
 			w := httptest.NewRecorder()
-			p.handler(test.password).ServeHTTP(w, r)
+			p.handler(newBasicAuth(test.password)).ServeHTTP(w, r)
 			if w.Code != test.status || !strings.Contains(w.Header().Get("Content-Type"), "application/json") {
 				t.Fatalf("got %d: %s", w.Code, w.Body.String())
+			}
+			if test.status == http.StatusUnauthorized && !strings.HasPrefix(w.Header().Get("WWW-Authenticate"), "Basic ") {
+				t.Fatalf("expected Basic challenge, got %q", w.Header().Get("WWW-Authenticate"))
 			}
 		})
 	}
@@ -345,12 +349,13 @@ func TestSupervisorRCONPasswordGeneration(t *testing.T) {
 func TestConsoleAction(t *testing.T) {
 	// 1. Validation and 409 when stopped
 	p := &panel{game: &supervisor{state: "stopped"}, ctx: t.Context()}
-	handler := p.handler("")
+	handler := p.handler(newBasicAuth("secret"))
 
 	request := func(body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "/api/console", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Host = "localhost"
+		r.SetBasicAuth("admin", "secret")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		return w
@@ -408,12 +413,13 @@ done
 	t.Cleanup(func() { _ = game.stop(false) })
 
 	panelRunning := &panel{game: game, ctx: t.Context()}
-	handlerRunning := panelRunning.handler("")
+	handlerRunning := panelRunning.handler(newBasicAuth("secret"))
 
 	reqRunning := func(body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "/api/console", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Host = "localhost"
+		r.SetBasicAuth("admin", "secret")
 		w := httptest.NewRecorder()
 		handlerRunning.ServeHTTP(w, r)
 		return w
@@ -451,13 +457,14 @@ func TestEventsStream(t *testing.T) {
 	game.logs.add("[panel] Initial backlog line")
 
 	p := &panel{game: game, ctx: t.Context()}
-	server := httptest.NewServer(p.handler(""))
+	server := httptest.NewServer(p.handler(newBasicAuth("secret")))
 	defer server.Close()
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/events", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.SetBasicAuth("admin", "secret")
 	res, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -473,8 +480,8 @@ func TestEventsStream(t *testing.T) {
 	if res.Header.Get("X-Accel-Buffering") != "no" {
 		t.Fatalf("expected X-Accel-Buffering no, got %q", res.Header.Get("X-Accel-Buffering"))
 	}
-	if res.Header.Get("Cache-Control") != "no-cache" {
-		t.Fatalf("expected Cache-Control no-cache, got %q", res.Header.Get("Cache-Control"))
+	if res.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected Cache-Control no-store, got %q", res.Header.Get("Cache-Control"))
 	}
 
 	scanner := bufio.NewScanner(res.Body)
@@ -1112,13 +1119,14 @@ func TestCommandsBridgeStreamingAndTimeout(t *testing.T) {
 func TestCommandsHTTPEndpoints(t *testing.T) {
 	// 1. Stopped state endpoints
 	pStopped := &panel{game: &supervisor{state: "stopped"}, ctx: t.Context()}
-	hStopped := pStopped.handler("")
+	hStopped := pStopped.handler(newBasicAuth("secret"))
 
 	req := func(handler http.Handler, method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Host = "localhost"
+		r.SetBasicAuth("admin", "secret")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		return w
@@ -1213,7 +1221,7 @@ done
 	t.Cleanup(func() { _ = game.stop(false) })
 
 	panelRunning := &panel{game: game, ctx: t.Context()}
-	hRunning := panelRunning.handler("")
+	hRunning := panelRunning.handler(newBasicAuth("secret"))
 
 	// GET /api/commands when running
 	w = req(hRunning, http.MethodGet, "/api/commands", "")

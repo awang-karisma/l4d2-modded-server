@@ -57,7 +57,7 @@ func TestWorkshopQueueFIFOAndProgress(t *testing.T) {
 	})
 
 	p, cancel := newWorkshopTestPanel(t, modsDir, rt)
-	server := httptest.NewUnstartedServer(p.handler("secret"))
+	server := httptest.NewUnstartedServer(p.handler(newBasicAuth("secret")))
 	// A byte update after the first snapshot must outlive the HTTP server's absolute write deadline.
 	server.Config.WriteTimeout = workshopProgressInterval * 3 / 4
 	server.Start()
