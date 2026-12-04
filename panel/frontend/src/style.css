@@ -197,9 +197,8 @@ main { min-width: 0; padding: 2.3rem 0 3.25rem 2.5rem; }
 .commands-console .console-toolbar { padding: .45rem 0; }
 .commands-filter-toggle { display: none; }
 .commands-filter-fields { display: flex; align-items: center; gap: .85rem; flex: 1 1 16rem; min-width: 0; }
-.commands-console .console-box { height: clamp(4rem, 15vh, 9rem); }
+.commands-console .console-box { height: max(12rem, 33.3334vh); height: max(12rem, 33.3334dvh); }
 .commands-console .feedback { margin-top: .35rem; max-height: 4.4em; overflow: auto; font-size: .85rem; }
-.commands-console:has(.feedback:not(:empty)) .console-box { height: 3rem; }
 /* Let the browser reveal edited fields above the on-screen keyboard. */
 #view-commands:has(.commands-layout :is(input, select, textarea):focus) .commands-console { position: static; }
 html:has(#view-commands:not([hidden])) { scroll-padding-top: min(35vh, 15rem); }
@@ -619,7 +618,6 @@ tbody td small { display: block; color: var(--muted); font: .69rem/1.4 var(--dat
   .commands-console .console-toolbar input[type="search"] { min-width: 0; width: 100%; }
   .commands-console .console-toggle { justify-self: center; }
   .commands-filter-toggle:not([aria-expanded="false"]), .commands-filter-toggle[data-active="true"] { border-color: var(--amber); color: var(--amber-light); }
-  .commands-console .console-box { height: clamp(3rem, 11vh, 6rem); }
   .commands-console .console-toolbar input[type="search"], .commands-search-bar input, .command-param input, .command-param select { font-size: 1rem; }
 }
 @media (max-height: 35rem) {

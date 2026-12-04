@@ -6,6 +6,7 @@ export function ConsoleLog(props) {
   const [expanded, setExpanded] = createSignal(false);
   let scroll;
   let filterInput;
+  let initialized = false;
   const lines = createMemo(() => {
     const source = panel.data.logs?.lines;
     if (!source) return null;
@@ -15,10 +16,21 @@ export function ConsoleLog(props) {
   const output = createMemo(() => lines()?.join('\n') || '');
   const message = () => panel.errors.logs ? `Console unavailable: ${panel.errors.logs}` : !lines() ? 'Loading console output…' : lines().length ? '' : panel.consoleFilter().trim() ? 'No matching console lines.' : 'No output yet. Start the server to see its console.';
   createEffect(() => {
+    if (!props.active() || initialized || !output() || !scroll) return;
+    queueMicrotask(() => {
+      if (!initialized && props.active() && scroll) {
+        scroll.scrollTop = scroll.scrollHeight;
+        initialized = true;
+      }
+    });
+  });
+  createEffect(() => {
     output();
-    if (!scroll) return;
-    const shouldScroll = panel.consoleAutoscroll() || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 16;
-    if (shouldScroll) queueMicrotask(() => { if (scroll) scroll.scrollTop = scroll.scrollHeight; });
+    if (!scroll || !panel.consoleAutoscroll()) return;
+    const top = scroll.scrollTop;
+    if (scroll.scrollHeight - top - scroll.clientHeight <= 16) queueMicrotask(() => {
+      if (scroll && props.active() && panel.consoleAutoscroll() && scroll.scrollTop === top) scroll.scrollTop = scroll.scrollHeight;
+    });
   });
   return <>
     <div class="console-toolbar">
@@ -56,7 +68,7 @@ export default function Console(props) {
   createEffect(() => { if (props.active() && !panel.data.logs) panel.load('logs'); });
   return <section id="view-console" aria-labelledby="title-console" hidden={!props.active()}>
     <header class="view-heading"><div><h1 id="title-console">Console</h1><p>Live interactive server console.</p></div></header>
-    <ConsoleLog panel={panel} prefix="console" />
+    <ConsoleLog panel={panel} prefix="console" active={props.active} />
     <form id="console-form" class="console-command-form" onSubmit={e => { e.preventDefault(); send(command()); }}><input type="text" id="console-input" name="command" placeholder="Enter server command (e.g. status, sm plugins list, meta list)..." autocomplete="off" spellcheck="false" required value={command()} onInput={e => setCommand(e.currentTarget.value)} onKeyDown={keydown} /><button type="submit" id="console-submit" class="primary" disabled={panel.commandExecuting()}>Send</button></form>
     <div class="console-chips" aria-label="Quick commands"><For each={['status', 'sm plugins list', 'meta list', 'version', 'stats']}>{chip => <button type="button" class="chip" disabled={panel.commandExecuting()} onClick={() => { setCommand(chip); send(chip); }}>{chip}</button>}</For></div><p class="feedback" role="status" data-tone={tone()}>{feedback()}</p>
   </section>;
