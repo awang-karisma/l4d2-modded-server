@@ -187,7 +187,7 @@ func validateOIDCIssuer(issuer string) error {
 
 func parseAllowedSubjects(raw string) (map[string]struct{}, error) {
 	if raw == "" {
-		return nil, errors.New("missing PANEL_OIDC_ALLOWED_SUBJECTS")
+		return nil, nil
 	}
 	parts := strings.Split(raw, ",")
 	subjects := make(map[string]struct{}, len(parts))
@@ -542,9 +542,11 @@ func (o *oidcLogin) handleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/?login=invalid", http.StatusSeeOther)
 		return
 	}
-	if _, allowed := o.allowedSubjects[idToken.Subject]; !allowed {
-		http.Redirect(w, r, "/?login=denied", http.StatusSeeOther)
-		return
+	if len(o.allowedSubjects) > 0 {
+		if _, allowed := o.allowedSubjects[idToken.Subject]; !allowed {
+			http.Redirect(w, r, "/?login=denied", http.StatusSeeOther)
+			return
+		}
 	}
 
 	sessionID, err := randomToken()

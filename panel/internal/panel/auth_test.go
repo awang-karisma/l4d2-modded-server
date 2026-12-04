@@ -180,6 +180,24 @@ func TestPanelAuthConfig(t *testing.T) {
 				},
 				want: "PANEL_OIDC_ALLOWED_SUBJECTS",
 			},
+			{
+				name: "whitespace-only allowed subjects",
+				env: map[string]string{
+					"PANEL_OIDC_ISSUER":           "https://idp.example",
+					"PANEL_OIDC_CLIENT_ID":        "panel-client",
+					"PANEL_OIDC_CLIENT_SECRET":    "super-secret-value",
+					"PANEL_OIDC_ALLOWED_SUBJECTS": "   ",
+					"PANEL_OIDC_ORIGIN":           "https://panel.example",
+				},
+				want: "PANEL_OIDC_ALLOWED_SUBJECTS",
+			},
+			{
+				name: "only allowed subjects set without OIDC provider",
+				env: map[string]string{
+					"PANEL_OIDC_ALLOWED_SUBJECTS": "op-1",
+				},
+				want: "PANEL_OIDC_ISSUER",
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				_, _, err := loadPanelAuth(mapEnv(tc.env), nil)
@@ -236,6 +254,21 @@ func TestPanelAuthConfig(t *testing.T) {
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://panel.example/api/auth", nil))
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"mode":"oidc"`) || !strings.Contains(w.Body.String(), `"authenticated":false`) {
 			t.Fatalf("OIDC /api/auth: %d %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("complete OIDC config without allowed subjects allows any verified subject", func(t *testing.T) {
+		auth, gen, err := loadPanelAuth(mapEnv(map[string]string{
+			"PANEL_OIDC_ISSUER":        "https://idp.example/realm",
+			"PANEL_OIDC_CLIENT_ID":     "panel-client",
+			"PANEL_OIDC_CLIENT_SECRET": "secret",
+			"PANEL_OIDC_ORIGIN":        "https://panel.example",
+		}), nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if gen != "" || auth.oidc == nil || auth.oidc.allowedSubjects != nil {
+			t.Fatalf("unexpected auth state: gen=%q oidc=%+v", gen, auth.oidc)
 		}
 	})
 }
@@ -1139,4 +1172,39 @@ func TestPanelOIDCLogin(t *testing.T) {
 	testDiscoveryMode(nil, true, "basic", true)
 	testDiscoveryMode([]string{}, false, "basic", false)
 	testDiscoveryMode([]string{"private_key_jwt"}, false, "basic", false)
+
+	// 8. Empty PANEL_OIDC_ALLOWED_SUBJECTS allows any valid authenticated OIDC subject
+	idp.mu.Lock()
+	idp.authMethods = nil
+	idp.authMethodsOmitted = false
+	idp.expectedAuthStyle = "basic"
+	idp.nextSubject = "any-valid-oidc-user"
+	idp.mu.Unlock()
+	openAuth, _, err := loadPanelAuth(func(key string) string {
+		switch key {
+		case "PANEL_OIDC_ISSUER":
+			return idp.server.URL
+		case "PANEL_OIDC_CLIENT_ID":
+			return clientID
+		case "PANEL_OIDC_CLIENT_SECRET":
+			return clientSecret
+		case "PANEL_OIDC_ORIGIN":
+			return origin
+		default:
+			return ""
+		}
+	}, idp.server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	panelServer.Config.Handler = p.handler(openAuth)
+	if res := runFlow(); res.Header.Get("Location") != "/" || !hasSessionCookie(res) {
+		t.Fatalf("empty allowed subjects should permit valid user, got %q", res.Header.Get("Location"))
+	}
+	idp.mu.Lock()
+	idp.nextIssuer = "https://wrong-issuer.example"
+	idp.mu.Unlock()
+	if res := runFlow(); res.Header.Get("Location") != "/?login=invalid" || hasSessionCookie(res) {
+		t.Fatalf("invalid issuer with empty allowed subjects: %q", res.Header.Get("Location"))
+	}
 }

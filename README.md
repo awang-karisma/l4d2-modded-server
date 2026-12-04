@@ -26,7 +26,7 @@ docker compose down            # Stop and remove container (keeps l4d2_data and 
 ## Web Dashboard & Authentication
 
 - The dashboard is published on **localhost only**: `127.0.0.1:${PANEL_PORT:-8080}:8080` (`http://127.0.0.1:8080`).
-- **OpenID Connect (OIDC):** Set all five of `PANEL_OIDC_ISSUER`, `PANEL_OIDC_CLIENT_ID`, `PANEL_OIDC_CLIENT_SECRET`, `PANEL_OIDC_ALLOWED_SUBJECTS`, and `PANEL_OIDC_ORIGIN` in `.env` to require OAuth2/OIDC login for allowlisted `sub` subjects. Register `<PANEL_OIDC_ORIGIN>/auth/callback` as the exact callback URL. Setting any `PANEL_OIDC_*` variable disables Basic Auth and requires all five to be valid.
+- **OpenID Connect (OIDC):** Set `PANEL_OIDC_ISSUER`, `PANEL_OIDC_CLIENT_ID`, `PANEL_OIDC_CLIENT_SECRET`, and `PANEL_OIDC_ORIGIN` in `.env` to require OAuth2/OIDC login, and register `<PANEL_OIDC_ORIGIN>/auth/callback` as the exact callback URL. Optionally set `PANEL_OIDC_ALLOWED_SUBJECTS` to a comma-separated list of `sub` values to restrict access to specific users; when empty, any authenticated user verified by the configured issuer is allowed. Setting any `PANEL_OIDC_*` variable disables Basic Auth.
 - **HTTP Basic Auth fallback:** When all five `PANEL_OIDC_*` variables are empty, the panel uses HTTP Basic Auth with username `admin` and `PANEL_PASSWORD`. If `PANEL_PASSWORD` is also empty, the panel generates a fresh password on startup and logs it once to the operator console (`docker compose logs l4d2`). There is no anonymous management mode.
 - **Remote access (SSH tunnel):** Keep port `8080` bound to `127.0.0.1` and forward it over SSH:
   ```bash
