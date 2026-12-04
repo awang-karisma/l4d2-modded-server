@@ -69,17 +69,17 @@ func TestParseStatusFullAndRCONStats(t *testing.T) {
 		t.Fatalf("player JSON leaked IP address: %s", rawJSON)
 	}
 
-	validStats := "CPU    In (KB/s)  Out (KB/s)  Uptime  Map changes  FPS      Players  Connects\n12.50  3.20       8.40        145     4            30.00    2        19\n"
+	validStats := "CPU   In    Out   Uptime  Users   FPS    Players\n12.50  3.20  8.40      145    19   30.00       2\n"
 	if !parseRCONStats(validStats, &info) {
 		t.Fatal("expected parseRCONStats to succeed")
 	}
 	if !info.StatsAvailable || info.CPUPercent != 12.5 || info.NetInKBps != 3.2 || info.NetOutKBps != 8.4 ||
-		info.EngineUptimeMinutes != 145 || info.MapChanges != 4 || info.FPS != 30.0 || info.Connects != 19 {
+		info.EngineUptimeMinutes != 145 || info.MapChanges != nil || info.FPS != 30.0 || info.Connects != nil {
 		t.Fatalf("unexpected stats: %+v", info)
 	}
 
 	var badInfo queryInfo
-	if parseRCONStats("CPU In Out Uptime Map changes FPS Players Connects\nnot a number\n", &badInfo) {
+	if parseRCONStats("CPU   In    Out   Uptime  Users   FPS    Players\nnot a number\n", &badInfo) {
 		t.Fatal("expected malformed stats to fail")
 	}
 	if badInfo.StatsAvailable {
@@ -117,7 +117,7 @@ func TestQueryRCONFullStatusAndStats(t *testing.T) {
 				case "status":
 					_ = writeRCONPacket(conn, id, rconResponseVal, "hostname: Mock L4D2\nversion : 2.2.2.8 secure\nmap     : c2m1_highway\nplayers : 1 humans, 0 bots (4 max)\n# 7 1 \"Zoey\" STEAM_1:0:100 05:00 25 0 active 127.0.0.1:27005\n")
 				case "stats":
-					_ = writeRCONPacket(conn, id, rconResponseVal, "CPU    In (KB/s)  Out (KB/s)  Uptime  Map changes  FPS      Players  Connects\n5.00   1.10       2.20        60      2            29.97    1        5\n")
+					_ = writeRCONPacket(conn, id, rconResponseVal, "CPU   In    Out   Uptime  Users   FPS    Players\n 5.00  1.10  2.20       60     5   29.97       1\n")
 				}
 			}
 		}
@@ -127,7 +127,7 @@ func TestQueryRCONFullStatusAndStats(t *testing.T) {
 	if !info.Reachable || !info.StatsAvailable {
 		t.Fatalf("expected Reachable and StatsAvailable, got %+v", info)
 	}
-	if info.Map != "c2m1_highway" || info.FPS != 29.97 || info.Connects != 5 {
+	if info.Map != "c2m1_highway" || info.FPS != 29.97 || info.EngineUptimeMinutes != 60 {
 		t.Fatalf("unexpected info: %+v", info)
 	}
 	if len(players) != 1 || players[0].Name != "Zoey" || players[0].Ping != 25 {

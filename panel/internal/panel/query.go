@@ -42,8 +42,8 @@ type queryInfo struct {
 	NetInKBps           float64 `json:"net_in_kbps"`
 	NetOutKBps          float64 `json:"net_out_kbps"`
 	FPS                 float64 `json:"fps"`
-	MapChanges          int     `json:"map_changes"`
-	Connects            int     `json:"connects"`
+	MapChanges          *int    `json:"map_changes"`
+	Connects            *int    `json:"connects"`
 	EngineUptimeMinutes int     `json:"engine_uptime_minutes"`
 }
 
@@ -217,7 +217,7 @@ func parseRCONStats(output string, info *queryInfo) bool {
 	lines := strings.Split(output, "\n")
 	for i, line := range lines {
 		upper := strings.ToUpper(line)
-		if !strings.Contains(upper, "CPU") || !strings.Contains(upper, "FPS") || !strings.Contains(upper, "CONNECTS") {
+		if !strings.Contains(upper, "CPU") || !strings.Contains(upper, "FPS") || !strings.Contains(upper, "USERS") || !strings.Contains(upper, "PLAYERS") {
 			continue
 		}
 		for j := i + 1; j < len(lines); j++ {
@@ -226,27 +226,24 @@ func parseRCONStats(output string, info *queryInfo) bool {
 				continue
 			}
 			fields := strings.Fields(row)
-			if len(fields) < 8 {
+			if len(fields) != 7 {
 				return false
 			}
 			cpu, err0 := strconv.ParseFloat(fields[0], 64)
 			netIn, err1 := strconv.ParseFloat(fields[1], 64)
 			netOut, err2 := strconv.ParseFloat(fields[2], 64)
 			uptime, err3 := strconv.Atoi(fields[3])
-			mapChanges, err4 := strconv.Atoi(fields[4])
+			_, err4 := strconv.Atoi(fields[4]) // Users, not map changes.
 			fps, err5 := strconv.ParseFloat(fields[5], 64)
-			_, err6 := strconv.Atoi(fields[6])
-			connects, err7 := strconv.Atoi(fields[7])
-			if err0 != nil || err1 != nil || err2 != nil || err3 != nil || err4 != nil || err5 != nil || err6 != nil || err7 != nil {
+			_, err6 := strconv.Atoi(fields[6]) // Players are reported by status.
+			if err0 != nil || err1 != nil || err2 != nil || err3 != nil || err4 != nil || err5 != nil || err6 != nil {
 				return false
 			}
 			info.CPUPercent = cpu
 			info.NetInKBps = netIn
 			info.NetOutKBps = netOut
 			info.EngineUptimeMinutes = uptime
-			info.MapChanges = mapChanges
 			info.FPS = fps
-			info.Connects = connects
 			info.StatsAvailable = true
 			return true
 		}

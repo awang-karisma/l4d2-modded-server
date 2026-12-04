@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,57 @@ import (
 	"testing"
 	"time"
 )
+
+func TestRCONPasswordProvisioning(t *testing.T) {
+	for _, password := range []string{"", `secret; sv_cheats 1`} {
+		t.Run(map[bool]string{true: "generated", false: "supplied"}[password == ""], func(t *testing.T) {
+			t.Setenv("RCON_PASSWORD", password)
+			root := t.TempDir()
+			stats, err := openStats(filepath.Join(root, "rankings.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stats.close()
+			if err := initConfig(stats.db); err != nil {
+				t.Fatal(err)
+			}
+			binary := filepath.Join(root, "srcds")
+			script := `#!/bin/sh
+	printf '%s\n' '[L4D2CFG/1] ready startup' '[L4D2CFG/1] ready runtime'
+	while read -r cmd nonce op name value; do
+	 printf '%s %s %s %s %s\n' "$cmd" "$nonce" "$op" "$name" "$value" >> commands
+	 case "$cmd" in
+	 quit) exit 0 ;;
+	 sm_panel_config) printf '[L4D2CFG/1] %s %s ok %s\n' "$nonce" "$name" "$value" ;;
+	 esac
+	done
+`
+			if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			s := newSupervisor(launchConfig{serverDir: root, gameDir: filepath.Join(root, "game"), modsDir: filepath.Join(root, "mods"), configDir: filepath.Join(root, "config"), binary: binary}, stats)
+			if err := s.start(); err != nil {
+				t.Fatal(err)
+			}
+			defer s.stop(false)
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				data, _ := os.ReadFile(filepath.Join(root, "commands"))
+				commands := string(data)
+				if strings.Contains(commands, " set rcon_password "+hex.EncodeToString([]byte(s.rconPassword))+"\n") {
+					if strings.Contains(commands, "\nrcon_password ") || strings.HasPrefix(commands, "rcon_password ") {
+						t.Fatalf("raw password command sent: %q", commands)
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("credential not sent through bridge: %q", commands)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+	}
+}
 
 func TestConfigBridgeProcess(t *testing.T) {
 	root := t.TempDir()
@@ -146,7 +198,7 @@ func TestConfigBridgeStartupApplyWaitsForMapLoad(t *testing.T) {
 	binary := filepath.Join(root, "srcds")
 	script := `#!/bin/sh
 	for fd in 0 1 2; do [ -t "$fd" ] || exit 2; done
-	printf '%s\n' '[L4D2CFG/1] ready startup'
+	printf '%s\n' '[L4D2CFG/1] ready startup' '[L4D2CFG/1] ready runtime'
 	first=1
 	while read -r cmd nonce op name value; do
 	 case "$cmd" in
@@ -184,6 +236,9 @@ func TestConfigBridgeStartupApplyWaitsForMapLoad(t *testing.T) {
 			applied, err := os.ReadFile(filepath.Join(root, "applied"))
 			if err != nil || !strings.Contains(string(applied), "hostname\n") {
 				t.Fatalf("startup hostname was not applied: %q, %v", applied, err)
+			}
+			if !strings.Contains(string(applied), "rcon_password\n") {
+				t.Fatalf("startup RCON password was not applied: %q", applied)
 			}
 			return
 		}

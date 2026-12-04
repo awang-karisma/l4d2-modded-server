@@ -148,6 +148,7 @@ type configBridge struct {
 	pending            map[string]chan configReply
 	lateStartupReplies map[string]time.Time
 	ready              bool
+	runtimeReady       bool
 	phase              configBridgePhase
 	applying           int
 	live               map[string]string
@@ -188,6 +189,7 @@ func (b *configBridge) receive(line string, s *supervisor, child *gameProcess) b
 	case configPrefix + " ready startup":
 		b.mu.Lock()
 		b.ready = true
+		b.runtimeReady = false
 		b.phase = configBridgeStartup
 		b.applying++
 		b.live = nil
@@ -198,7 +200,10 @@ func (b *configBridge) receive(line string, s *supervisor, child *gameProcess) b
 	case configPrefix + " ready runtime", configPrefix + " ready":
 		b.mu.Lock()
 		b.ready = true
-		b.phase = configBridgeRuntime
+		b.runtimeReady = true
+		if b.applying == 0 {
+			b.phase = configBridgeRuntime
+		}
 		b.mu.Unlock()
 		return bridgeFrameAccepted
 	}
@@ -345,6 +350,9 @@ func (s *supervisor) applyConfig(child *gameProcess) {
 	}
 	b.mu.Lock()
 	b.applying--
+	if b.applying == 0 && b.runtimeReady {
+		b.phase = configBridgeRuntime
+	}
 	if err != nil {
 		b.lastError = err.Error()
 	} else {

@@ -13,6 +13,21 @@ import (
 	"time"
 )
 
+func TestRCONTargetUsesBindAddress(t *testing.T) {
+	for _, tc := range []struct{ bind, want string }{
+		{"0.0.0.0", "127.0.0.1:27017"},
+		{"127.0.0.1", "127.0.0.1:27017"},
+		{"127.0.0.2", "127.0.0.2:27017"},
+		{"::", "[::1]:27017"},
+		{"0:0:0:0:0:0:0:0", "[::1]:27017"},
+		{"::1", "[::1]:27017"},
+	} {
+		if got := (launchConfig{bindIP: tc.bind, port: "27017"}).rconTarget(); got != tc.want {
+			t.Errorf("bind %q: got %q, want %q", tc.bind, got, tc.want)
+		}
+	}
+}
+
 func TestNativeLaunchIntegration(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)

@@ -55,7 +55,7 @@ func Run() (result error) {
 		}
 	}
 	p.startWorkshopWorker()
-	go game.pollQuery(ctx, "127.0.0.1:"+launch.port)
+	go game.pollQuery(ctx, launch.rconTarget())
 	httpServer := &http.Server{
 		Handler:           p.handler(os.Getenv("PANEL_PASSWORD")),
 		BaseContext:       func(net.Listener) context.Context { return ctx },

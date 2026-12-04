@@ -359,9 +359,6 @@ func (s *supervisor) start() error {
 		master.Close()
 		return s.failStart(err)
 	}
-	if s.rconPassword != "" {
-		_ = child.write("rcon_password " + s.rconPassword)
-	}
 	child.cmd = cmd
 	s.child = child
 	s.state, s.lastError = "running", ""

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +33,16 @@ func readLaunchConfig() (launchConfig, error) {
 		*path = absolute
 	}
 	return c, nil
+}
+
+func (c launchConfig) rconTarget() string {
+	host := c.bindIP
+	if host == "" || host == "0.0.0.0" {
+		host = "127.0.0.1"
+	} else if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
+		host = "::1"
+	}
+	return net.JoinHostPort(host, c.port)
 }
 
 func (c launchConfig) args() []string {
