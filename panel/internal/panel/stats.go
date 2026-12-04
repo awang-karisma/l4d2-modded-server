@@ -300,7 +300,12 @@ func openStats(path string) (*statsStore, error) {
 		flags TEXT NOT NULL,
 		updated_at INTEGER NOT NULL
 	);
-	CREATE TABLE IF NOT EXISTS public_settings (id INTEGER PRIMARY KEY CHECK(id=1), settings TEXT NOT NULL);`)
+	CREATE TABLE IF NOT EXISTS public_settings (id INTEGER PRIMARY KEY CHECK(id=1), settings TEXT NOT NULL);
+	CREATE TABLE IF NOT EXISTS plugin_configs (
+		path       TEXT PRIMARY KEY,
+		content    TEXT NOT NULL,
+		updated_at INTEGER NOT NULL
+	);`)
 	if err != nil {
 		db.Close()
 		return nil, err

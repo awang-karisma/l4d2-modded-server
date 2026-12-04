@@ -138,9 +138,11 @@ docker run --rm -u 0 \
 
 ### Config Sync, Runtime Settings & Map Catalog
 On every game start/restart, `l4d2-panel` syncs configs in order:
-1. Overlays `mods/cfg/` into `left4dead2/cfg/`.
+1. Overlays `mods/sourcemod/` into `left4dead2/addons/sourcemod/` and `mods/cfg/` into `left4dead2/cfg/`.
 2. Copies `config/server.cfg` to `left4dead2/cfg/server.cfg`, non-empty `config/host.txt` and `config/motd.txt` to `left4dead2/`, and `config/admins_simple.ini` (plus deduplicated `SM_ADMINS`) to `left4dead2/addons/sourcemod/configs/admins_simple.ini`.
+3. Applies supervisor-managed plugin config overrides saved in `/data/rankings.db` via the **Files** tab (`#files`).
 
+The **Files** tab (`#files`) provides a file browser and text editor strictly scoped to existing plugin config files (`.cfg`, `.ini`, `.txt`, `.kv`, `.vdf`, `.json`, `.toml`, `.yaml`, `.yml`, up to 512 KiB) under `cfg/sourcemod/` and `addons/sourcemod/configs/` (excluding `admins_simple.ini`, `server.cfg`, symlinks, and binary files). Edits are stored in `/data/rankings.db` and applied to the live game directory immediately without altering read-only host mounts, and can be reset back to a `mods/` overlay copy at any time. While the game server is running, type-aware **Reload config** (`exec sourcemod/...` or `sm_reloadadmins`) and **Reload plugin** (`sm plugins reload ...`) actions apply saved changes live.
 The static `server.cfg` is applied at startup before the bridge applies desired runtime settings. Do not execute the obsolete `env_overrides.cfg`: it is no longer generated and an old copy could contain stale secrets.
 
 The dashboard's runtime configuration stores desired settings in SQLite on the persistent `/data` volume. Environment variables remain startup inputs and seeds; changing them is not a substitute for editing saved desired settings. The dashboard distinguishes desired values from live values reported by the SourceMod bridge. Push applies desired settings through the bridge; pull reads live settings back into desired settings. Bridge operations require the game and bridge to be ready, not merely the panel HTTP server to be running. If SourceMod or the bridge is absent or not ready, the dashboard reports the bridge as unavailable; start the game with SourceMod and the bridge available before using live operations.

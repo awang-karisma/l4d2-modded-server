@@ -67,10 +67,14 @@ func (c launchConfig) args() []string {
 }
 
 func (c launchConfig) prepare(logs *logRing) error {
-	return c.prepareWithAdmins(logs, nil)
+	return c.prepareWithState(logs, nil, nil)
 }
 
 func (c launchConfig) prepareWithAdmins(logs *logRing, panelAdmins []panelAdmin) error {
+	return c.prepareWithState(logs, panelAdmins, nil)
+}
+
+func (c launchConfig) prepareWithState(logs *logRing, panelAdmins []panelAdmin, pluginConfigs []pluginConfigOverride) error {
 	mods, err := optionalRoot(c.modsDir)
 	if err != nil {
 		return fmt.Errorf("open mods directory: %w", err)
@@ -131,6 +135,9 @@ func (c launchConfig) prepareWithAdmins(logs *logRing, panelAdmins []panelAdmin)
 		if err := syncAdmins(config, game, sourceMod+"/configs", panelAdmins...); err != nil {
 			return fmt.Errorf("sync SourceMod admins: %w", err)
 		}
+	}
+	if err := syncPluginConfigs(game, hasFramework, pluginConfigs); err != nil {
+		return fmt.Errorf("sync plugin configs: %w", err)
 	}
 	return nil
 }

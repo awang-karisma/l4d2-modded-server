@@ -316,14 +316,19 @@ func (s *supervisor) start() error {
 	s.initRCONPassword()
 	s.invalidateCommands()
 	var panelAdmins []panelAdmin
+	var pluginConfigs []pluginConfigOverride
 	if s.stats != nil {
 		var err error
 		panelAdmins, err = listPanelAdmins(s.stats.db)
 		if err != nil {
 			return s.failStart(fmt.Errorf("load panel admins: %w", err))
 		}
+		pluginConfigs, err = listPluginConfigOverrides(s.stats.db)
+		if err != nil {
+			return s.failStart(fmt.Errorf("load plugin configs: %w", err))
+		}
 	}
-	if err := s.launch.prepareWithAdmins(&s.logs, panelAdmins); err != nil {
+	if err := s.launch.prepareWithState(&s.logs, panelAdmins, pluginConfigs); err != nil {
 		return s.failStart(fmt.Errorf("prepare game files: %w", err))
 	}
 	motdArgs, err := s.publicMOTDArgs()

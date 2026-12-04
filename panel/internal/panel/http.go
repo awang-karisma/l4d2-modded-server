@@ -99,6 +99,10 @@ func (p *panel) handler(auth *panelAuth) http.Handler {
 	apiMux.HandleFunc("/api/commands/execute", p.mutation(p.commandsExecute))
 	apiMux.HandleFunc("/api/players", readOnly(p.playersList))
 	apiMux.HandleFunc("/api/admins", p.readWrite(p.adminsStatus, p.adminsMutate))
+	apiMux.HandleFunc("/api/plugin-configs", readOnly(p.pluginConfigsList))
+	apiMux.HandleFunc("/api/plugin-configs/file", p.readWriteLimit(1<<20, p.pluginConfigRead, p.pluginConfigSave))
+	apiMux.HandleFunc("/api/plugin-configs/reset", p.mutation(p.pluginConfigReset))
+	apiMux.HandleFunc("/api/plugin-configs/reload", p.mutation(p.pluginConfigReload))
 	apiMux.HandleFunc("/api", func(w http.ResponseWriter, _ *http.Request) { writeError(w, http.StatusNotFound, "API endpoint not found") })
 	apiMux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, http.StatusNotFound, "API endpoint not found") })
 	files := http.FileServerFS(assets)
@@ -281,7 +285,11 @@ func readOnly(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (p *panel) readWrite(read, write http.HandlerFunc) http.HandlerFunc {
-	mutation := p.mutation(write)
+	return p.readWriteLimit(4096, read, write)
+}
+
+func (p *panel) readWriteLimit(limit int64, read, write http.HandlerFunc) http.HandlerFunc {
+	mutation := p.mutationWithLimit(limit, write)
 	return func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
@@ -295,6 +303,10 @@ func (p *panel) readWrite(read, write http.HandlerFunc) http.HandlerFunc {
 }
 
 func (p *panel) mutation(next http.HandlerFunc) http.HandlerFunc {
+	return p.mutationWithLimit(4096, next)
+}
+
+func (p *panel) mutationWithLimit(limit int64, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			methodError(w, "POST")
@@ -309,7 +321,7 @@ func (p *panel) mutation(next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next(w, r)
 	}
 }
