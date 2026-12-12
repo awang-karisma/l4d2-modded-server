@@ -79,7 +79,7 @@ For frontend development, run `pnpm dev` in `panel/frontend`; Vite proxies `/api
 
 ## Host Permissions (`L4D2_UID` / `L4D2_GID`) & `/data` Volume
 
-The container runs as non-root user `l4d2` (defaulting to `L4D2_UID=1000`, `L4D2_GID=1000`, safely reusing/renaming the Ubuntu base UID/GID 1000). Because the dashboard enables/disables mods by moving files inside `./mods/addons/` and `./mods/sourcemod/plugins/`, the container user must have write permission on those host directories.
+The container runs as non-root user `l4d2` (defaulting to `L4D2_UID=1000`, `L4D2_GID=1000`, safely reusing/renaming the Ubuntu base UID/GID 1000). The container user needs write permission on `./mods/addons/`, `./mods/native-addons/`, `./mods/sourcemod/`, and `./mods/cfg/` to manage files from the dashboard.
 
 On Linux hosts where your user ID is not `1000:1000`, set them in `.env` before building:
 
@@ -112,6 +112,7 @@ docker run --rm -u 0 \
 | `config/admins_simple.ini` | `:ro` | SourceMod admins list |
 | `config/host.txt`, `config/motd.txt` | `:ro` | Server banner and MOTD |
 | `mods/addons/*.vpk` | writable | Custom campaigns & `.vpk` addons (symlinked into `left4dead2/addons/` on boot; disabled addons live in `mods/addons/disabled/`) |
+| `mods/native-addons/` | writable | Native addon files, mirrored as managed links under `left4dead2/addons/` on game start |
 | `mods/sourcemod/plugins/*.smx` | writable | Custom SourceMod plugins (symlinked into `left4dead2/addons/sourcemod/plugins/` on boot; disabled plugins live in `mods/sourcemod/plugins/disabled/`) |
 | `mods/sourcemod/{configs,extensions,gamedata,translations}/` | writable | Supporting SourceMod files overlaid on boot |
 | `mods/cfg/` | `:ro` | Custom `.cfg` files overlaid into `left4dead2/cfg/` (e.g. `mods/cfg/sourcemod/*.cfg`) |
@@ -127,6 +128,14 @@ docker run --rm -u 0 \
 3. On every server start/restart, `l4d2-panel` clears stale managed symlinks and re-links only active `mods/addons/*.vpk` files.
 4. Removing a `.vpk` or moving it to `disabled/` removes its symlink on the next restart.
 5. Collisions with non-managed or framework files at the destination are skipped with a warning in logs rather than overwritten.
+
+### Native addons
+
+In **Mods → Native add-on files**, select individual files or a folder, optionally choose a directory relative to `addons/`, and install them. Folder structure is retained; paths beginning with `addons/` are interpreted relative to that directory. For example, install L4DToolZ's `l4dtoolz.vdf` at the addons root and its library at the relative path expected by that descriptor. Only install native binaries from sources you trust: they execute inside the game server. Archives must be extracted before upload.
+
+Files are persisted in the writable `mods/native-addons/` bind mount. You can also place files there directly, preserving their paths relative to `left4dead2/addons/`. Restart the game to synchronize additions and removals. Existing game, Metamod, SourceMod, and other unmanaged files are never replaced; destination collisions are skipped and reported in the server log. Removing a managed file removes only its matching managed link on the next start. Manage top-level VPKs and SourceMod plugins through their respective controls instead. Uploads accept up to 256 files, 8 MiB per file, and 32 MiB per request.
+
+The authenticated `GET /api/native-addons` lists managed files; `POST /api/native-addons` accepts `{"files":[{"path":"l4dtoolz.vdf","content":"<base64>"}]}`, and `POST /api/native-addons/remove` accepts `{"path":"l4dtoolz.vdf"}`. Paths are relative to the game addons directory.
 
 ### Steam Workshop Maps & Collections
 1. In the **Maps** tab, queue public Left 4 Dead 2 Steam Workshop item or collection URLs (`https://steamcommunity.com/sharedfiles/filedetails/?id=...`). One background worker processes jobs FIFO; you can queue another while it runs. Duplicate active jobs and a full queue are rejected.

@@ -56,6 +56,7 @@ services:
     volumes:
       - ./config:/config:ro
       - ./mods/addons:/mods/addons
+      - ./mods/native-addons:/mods/native-addons
       - ./mods/sourcemod:/mods/sourcemod
       - ./mods/cfg:/mods/cfg
       - l4d2_data:/data

@@ -57,6 +57,12 @@ export default function Mods(props) {
   const [installRoot, setInstallRoot] = createSignal('addons/sourcemod/plugins');
   const [installBusy, setInstallBusy] = createSignal(false);
   const [removeBusy, setRemoveBusy] = createSignal('');
+  const [nativeFiles, setNativeFiles] = createSignal([]);
+  const [nativeSelection, setNativeSelection] = createSignal([]);
+  const [nativeRoot, setNativeRoot] = createSignal('');
+  const [nativeBusy, setNativeBusy] = createSignal(false);
+  let nativePicker;
+  let nativeFolderPicker;
   let sourcePicker;
   let packagePicker;
   let sourceFilePicker;
@@ -77,6 +83,7 @@ export default function Mods(props) {
     if (!workspaceAutoLoadStarted) {
       workspaceAutoLoadStarted = true;
       loadWorkspace();
+      loadNativeAddons();
     }
   });
 
@@ -92,6 +99,43 @@ export default function Mods(props) {
       }
     } catch (error) { setWorkspaceError(errorText(error)); }
     finally { setWorkspaceBusy(false); }
+  }
+
+  async function loadNativeAddons() {
+    try { setNativeFiles((await p.api('native-addons')).files || []); }
+    catch (error) { notify(`Could not load native add-ons: ${errorText(error)}`, 'error'); }
+  }
+
+  async function installNativeAddons() {
+    const entries = nativeSelection();
+    if (!entries.length || nativeBusy()) return;
+    const root = nativeRoot().trim().replace(/^\/+|\/+$/g, '');
+    setNativeBusy(true);
+    try {
+      const files = await Promise.all(entries.map(async ({ file, path }) => ({
+        path: path.startsWith('addons/') ? path.slice(7) : [root, path].filter(Boolean).join('/'),
+        content: encodeBase64(new Uint8Array(await file.arrayBuffer())),
+      })));
+      ensureRequestFits(files);
+      await p.api('native-addons', { files });
+      setNativeSelection([]);
+      await loadNativeAddons();
+      await p.refresh('mods');
+      notify('Native add-on files saved. Restart the game to synchronize them.');
+    } catch (error) { notify(errorText(error), 'error'); }
+    finally { setNativeBusy(false); }
+  }
+
+  async function removeNativeAddon(file) {
+    if (nativeBusy() || !confirm(`Remove managed add-on file ${file.path}?`)) return;
+    setNativeBusy(true);
+    try {
+      await p.api('native-addons/remove', { path: file.path });
+      await loadNativeAddons();
+      await p.refresh('mods');
+      notify(`${file.path} removed. Restart the game to synchronize the removal.`);
+    } catch (error) { notify(errorText(error), 'error'); }
+    finally { setNativeBusy(false); }
   }
 
   async function uploadSourceFiles(fileList) {
@@ -203,7 +247,7 @@ export default function Mods(props) {
   }
 
   return <section id="view-mods" aria-labelledby="title-mods" hidden={!props.active()}>
-    <header class="view-heading"><div><h1 id="title-mods">Mods</h1><p>Compile SourcePawn, install plugin packages, and manage installed add-ons and plugins.</p></div><button type="button" disabled={p.loading.mods || workspaceBusy()} onClick={() => { p.load('mods'); loadWorkspace(); }}>Refresh</button></header>
+    <header class="view-heading"><div><h1 id="title-mods">Mods</h1><p>Compile SourcePawn, install plugin packages, and manage installed add-ons and plugins.</p></div><button type="button" disabled={p.loading.mods || workspaceBusy()} onClick={() => { p.load('mods'); loadWorkspace(); loadNativeAddons(); }}>Refresh</button></header>
     <Show when={p.data.mods?.pending_restart}><div class="apply-strip"><div><strong>Restart required</strong><p>Plugin and add-on changes are saved on disk. Start or restart the game to load them.</p></div><button type="button" class="primary" disabled={applyDisabled()} onClick={restart}>Apply &amp; restart</button></div></Show>
     <p class="feedback" role="status" data-tone={tone()}>{feedback()}</p>
 
@@ -234,6 +278,15 @@ export default function Mods(props) {
       <input ref={packagePicker} class="visually-hidden" type="file" multiple webkitdirectory directory onChange={e => { chooseInstallFiles(e.currentTarget.files); e.currentTarget.value = ''; }} />
       <div class="plugin-install-controls"><label for="plugin-install-root">Install directory</label><select id="plugin-install-root" value={installRoot()} disabled={installBusy()} onChange={e => setInstallRoot(e.currentTarget.value)}><option value="addons/sourcemod/plugins">addons/sourcemod/plugins</option><option value="addons/sourcemod/configs">addons/sourcemod/configs</option><option value="addons/sourcemod/gamedata">addons/sourcemod/gamedata</option><option value="addons/sourcemod/translations">addons/sourcemod/translations</option><option value="addons/sourcemod/extensions">addons/sourcemod/extensions</option><option value="cfg/sourcemod">cfg/sourcemod</option></select><span class="annotation">{installFiles().length ? `${installFiles().length} selected` : 'No files selected'}</span><button type="button" class="primary" disabled={!installFiles().length || installBusy()} onClick={installPackage}>{installBusy() ? 'Installing…' : 'Install files'}</button></div>
       <Show when={installFiles().length}><ul class="plugin-package-preview" aria-label="Selected package files"><For each={installFiles()}>{entry => <li><code>{entry.path}</code><span class="annotation">{entry.file.size} B</span></li>}</For></ul></Show>
+    </section>
+
+    <section class="plugin-install" aria-labelledby="title-native-addons">
+      <div class="plugin-build-heading"><div><h2 id="title-native-addons">Native add-on files</h2><p>Install files such as <code>.so</code> and <code>.vdf</code> under the game’s addons directory. Existing game and framework files are never replaced.</p></div><div class="plugin-picker-actions"><button type="button" disabled={nativeBusy()} onClick={() => nativePicker?.click()}>Add files</button><button type="button" disabled={nativeBusy()} onClick={() => nativeFolderPicker?.click()}>Add folder</button></div></div>
+      <input ref={nativePicker} class="visually-hidden" type="file" multiple onChange={e => { setNativeSelection(relativeFiles(e.currentTarget.files)); e.currentTarget.value = ''; }} />
+      <input ref={nativeFolderPicker} class="visually-hidden" type="file" multiple webkitdirectory directory onChange={e => { setNativeSelection(relativeFiles(e.currentTarget.files)); e.currentTarget.value = ''; }} />
+      <div class="plugin-install-controls"><label for="native-root">Directory within addons</label><input id="native-root" value={nativeRoot()} placeholder="addons root" disabled={nativeBusy()} onInput={e => setNativeRoot(e.currentTarget.value)} /><button type="button" class="primary" disabled={!nativeSelection().length || nativeBusy()} onClick={installNativeAddons}>Install selected files</button></div>
+      <Show when={nativeSelection().length}><ul class="plugin-package-preview" aria-label="Selected native add-on files"><For each={nativeSelection()}>{entry => <li><code>{entry.path}</code><span class="annotation">{entry.file.size} B</span></li>}</For></ul></Show>
+      <h3>Managed native files</h3><Show when={nativeFiles().length} fallback={<p class="empty">No managed native add-on files.</p>}><ul class="plugin-package-preview" aria-label="Managed native add-on files"><For each={nativeFiles()}>{file => <li><code>{file.path}</code><button type="button" disabled={nativeBusy()} aria-label={`Remove ${file.path}`} onClick={() => removeNativeAddon(file)}>Remove</button></li>}</For></ul></Show>
     </section>
 
     <section class="installed-plugins" aria-labelledby="title-installed-plugins">

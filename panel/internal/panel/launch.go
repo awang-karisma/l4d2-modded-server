@@ -100,6 +100,9 @@ func (c launchConfig) prepareWithState(logs *logRing, panelAdmins []panelAdmin, 
 	if err := syncModLinks(game, mods, c.modsDir, modSpecs[0], logs); err != nil {
 		return fmt.Errorf("sync add-ons: %w", err)
 	}
+	if err := syncNativeAddons(game, mods, c.modsDir, logs); err != nil {
+		return fmt.Errorf("sync native addons: %w", err)
+	}
 	const sourceMod = "addons/sourcemod"
 	hasFramework, err := optionalDir(game, sourceMod)
 	if err != nil {

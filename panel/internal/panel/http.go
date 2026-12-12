@@ -106,6 +106,8 @@ func (p *panel) handler(auth *panelAuth) http.Handler {
 	apiMux.HandleFunc("/api/plugin-build/compile", p.mutation(p.pluginCompile))
 	apiMux.HandleFunc("/api/plugin-build/install", p.mutationWithLimit(32<<20, p.pluginPackageInstall))
 	apiMux.HandleFunc("/api/plugin-build/remove", p.mutation(p.pluginRemove))
+	apiMux.HandleFunc("/api/native-addons", p.readWriteLimit(32<<20, p.nativeAddonList, p.nativeAddonInstall))
+	apiMux.HandleFunc("/api/native-addons/remove", p.mutation(p.nativeAddonRemove))
 	apiMux.HandleFunc("/api/public-settings", p.readWrite(p.publicSettingsGet, p.publicSettingsSave))
 	apiMux.HandleFunc("/api/config/push", p.mutation(p.configAction(false)))
 	apiMux.HandleFunc("/api/config/pull", p.mutation(p.configAction(true)))
