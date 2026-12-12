@@ -317,6 +317,7 @@ func (s *supervisor) start() error {
 	s.invalidateCommands()
 	var panelAdmins []panelAdmin
 	var pluginConfigs []pluginConfigOverride
+	extraArgs := os.Getenv("EXTRA_ARGS")
 	if s.stats != nil {
 		var err error
 		panelAdmins, err = listPanelAdmins(s.stats.db)
@@ -326,6 +327,9 @@ func (s *supervisor) start() error {
 		pluginConfigs, err = listPluginConfigOverrides(s.stats.db)
 		if err != nil {
 			return s.failStart(fmt.Errorf("load plugin configs: %w", err))
+		}
+		if err := s.stats.db.QueryRow(`SELECT extra_args FROM launch_settings WHERE id=1`).Scan(&extraArgs); err != nil {
+			return s.failStart(fmt.Errorf("load launch arguments: %w", err))
 		}
 	}
 	if err := s.launch.prepareWithState(&s.logs, panelAdmins, pluginConfigs); err != nil {
@@ -350,7 +354,7 @@ func (s *supervisor) start() error {
 	}
 	s.query = queryInfo{}
 	s.rconPlayers = nil
-	cmd := exec.Command(s.launch.binary, append(s.launch.args(), motdArgs...)...)
+	cmd := exec.Command(s.launch.binary, append(s.launch.args(extraArgs), motdArgs...)...)
 	cmd.Dir = s.launch.serverDir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	for _, variable := range os.Environ() {

@@ -34,6 +34,12 @@ docker compose down            # Stop and remove container (keeps l4d2_data and 
   ```
   Then open `http://127.0.0.1:8080` in your local browser.
 
+### Extra launch arguments
+
+`EXTRA_ARGS` seeds the launch arguments when the persistent `/data/rankings.db` is first opened. After that, the saved value takes precedence over the environment, including when it is an empty string. Authenticated clients can read and update it with `GET /api/launch-args` and `PUT /api/launch-args`, respectively, using JSON such as `{"extra_args":"-insecure +sv_alltalk 1"}`. PUT requires `Content-Type: application/json` and returns the saved value in the same format. Arguments are split on whitespace, not interpreted by a shell; shell quoting and expansion do not apply. Do not put secrets in launch arguments.
+
+Changes take effect on the next game server start or restart; restarting Docker is unnecessary. While the game is running, a change marks the existing Mods restart indicator as pending.
+
 ### Public leaderboard and in-game MOTD
 
 The public leaderboard is disabled by default. Configure a reverse proxy with two distinct hostnames: one for the authenticated panel and one for the public leaderboard. The default Compose port binding stays on `127.0.0.1`, so a proxy on the Docker host can forward both hosts to `127.0.0.1:${PANEL_PORT:-8080}`. Forward the original `Host` header unchanged; forwarded-host headers are deliberately ignored. Terminate TLS at the proxy and protect the panel with HTTPS.

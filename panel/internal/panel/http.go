@@ -91,6 +91,16 @@ func (p *panel) handler(auth *panelAuth) http.Handler {
 	apiMux.HandleFunc("/api/workshop", p.readWrite(p.workshopStatus, p.workshopStart))
 	apiMux.HandleFunc("/api/workshop/events", readOnly(p.workshopEvents))
 	apiMux.HandleFunc("/api/config", p.readWrite(p.configStatus, p.configSave))
+	apiMux.HandleFunc("/api/launch-args", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			p.launchArgsGet(w, r)
+		case http.MethodPut:
+			p.mutationWithMethod(http.MethodPut, 4096, p.launchArgsSave)(w, r)
+		default:
+			methodError(w, "GET, PUT")
+		}
+	})
 	apiMux.HandleFunc("/api/public-settings", p.readWrite(p.publicSettingsGet, p.publicSettingsSave))
 	apiMux.HandleFunc("/api/config/push", p.mutation(p.configAction(false)))
 	apiMux.HandleFunc("/api/config/pull", p.mutation(p.configAction(true)))
@@ -307,9 +317,13 @@ func (p *panel) mutation(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (p *panel) mutationWithLimit(limit int64, next http.HandlerFunc) http.HandlerFunc {
+	return p.mutationWithMethod(http.MethodPost, limit, next)
+}
+
+func (p *panel) mutationWithMethod(method string, limit int64, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			methodError(w, "POST")
+		if r.Method != method {
+			methodError(w, method)
 			return
 		}
 		if !sameOrigin(r) {

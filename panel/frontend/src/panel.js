@@ -7,12 +7,12 @@ export function errorText(error) {
   return error.message || 'The request failed.';
 }
 
-export async function api(endpoint, body) {
-  const post = body !== undefined;
+export async function api(endpoint, body, method = 'POST') {
+  const hasBody = body !== undefined;
   const response = await fetch(`/api/${endpoint}`, {
     credentials: 'same-origin',
-    signal: AbortSignal.timeout(post ? (endpoint.startsWith('config/') ? 45000 : 19000) : 6000),
-    ...(post ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(hasBody ? (endpoint.startsWith('config/') ? 45000 : 19000) : 6000),
+    ...(hasBody ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
   });
   if (response.status === 204) return;
   if (!response.ok) {
@@ -37,9 +37,9 @@ export function createPanel(view, { onUnauthorized, recheckAuth } = {}) {
   const latest = new Map();
   const running = () => !errors.status && data.status?.state === 'running';
   const setPayload = (endpoint, payload) => setData(endpoint, reconcile(payload));
-  async function request(endpoint, body) {
+  async function request(endpoint, body, method) {
     try {
-      return await api(endpoint, body);
+      return await api(endpoint, body, method);
     } catch (error) {
       if (error?.status === 401) onUnauthorized?.();
       throw error;

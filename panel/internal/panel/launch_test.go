@@ -128,9 +128,14 @@ done
 	link(game, "addons/old.vpk", filepath.Join(mods, "addons/old.vpk"))
 	link(game, "addons/sourcemod/plugins/old.smx", filepath.Join(mods, "sourcemod/plugins/old.smx"))
 
-	s := &supervisor{launch: launch, state: "stopped"}
+	store, err := openStats(filepath.Join(root, "launch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.close() })
+	s := &supervisor{launch: launch, stats: store, state: "stopped"}
 	t.Cleanup(func() { _ = s.stop(false) })
-	p := &panel{game: s, gameDir: game, modsDir: mods, operation: make(chan struct{}, 1), ctx: t.Context()}
+	p := &panel{game: s, stats: store, gameDir: game, modsDir: mods, operation: make(chan struct{}, 1), ctx: t.Context()}
 	handler := p.handler(newBasicAuth("secret"))
 	request := func(path, body string, want int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -203,6 +208,14 @@ done
 		t.Fatal("start conflict modified live configuration")
 	}
 	first, _ := s.status()
+	update := httptest.NewRequest(http.MethodPut, "http://localhost/api/launch-args", strings.NewReader(`{"extra_args":"+new_arg changed"}`))
+	update.Header.Set("Content-Type", "application/json")
+	update.SetBasicAuth("admin", "secret")
+	updated := httptest.NewRecorder()
+	handler.ServeHTTP(updated, update)
+	if updated.Code != http.StatusOK || !p.pending {
+		t.Fatalf("save launch arguments: %d %s pending=%v", updated.Code, updated.Body.String(), p.pending)
+	}
 	request("mods", `{"kind":"vpk","name":"campaign.vpk","enabled":false}`, 204)
 	request("mods", `{"kind":"smx","name":"play.smx","enabled":false}`, 204)
 	maps("bundled_map", "c1m1_hotel", "foreign_map")
@@ -214,6 +227,15 @@ done
 	second, _ := s.status()
 	if second.PID == 0 || second.PID == first.PID || second.State != "running" || p.pending {
 		t.Fatalf("restart did not activate prepared state: %+v", second)
+	}
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(2 * time.Millisecond) {
+		args := get(launch.serverDir, "fixture-argv")
+		if strings.Contains(args, "+new_arg\nchanged\n") && !strings.Contains(args, "+fixture_extra\n") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("restart did not use saved arguments: %q", args)
+		}
 	}
 	missing(game, "addons/campaign.vpk")
 	missing(game, "addons/sourcemod/plugins/play.smx")

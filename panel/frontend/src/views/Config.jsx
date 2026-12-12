@@ -108,6 +108,56 @@ export default function Config(props) {
   const motdUsesHTTPS = () => !trimmedMotdHost() && !!trimmedPublicHost() && publicSettings().scheme === 'https';
   const motdSameAsPanel = () => !!trimmedMotdHost() && !!trimmedPanelHost() && trimmedMotdHost().toLowerCase() === trimmedPanelHost().toLowerCase();
 
+  const [launchArgs, setLaunchArgs] = createSignal('');
+  const [savedLaunchArgs, setSavedLaunchArgs] = createSignal('');
+  const [launchArgsLoading, setLaunchArgsLoading] = createSignal(false);
+  const [launchArgsBusy, setLaunchArgsBusy] = createSignal(false);
+  const [launchArgsLoaded, setLaunchArgsLoaded] = createSignal(false);
+  const [launchArgsError, setLaunchArgsError] = createSignal('');
+  const [launchArgsFeedback, setLaunchArgsFeedback] = createSignal('');
+  const [launchArgsTone, setLaunchArgsTone] = createSignal('');
+
+  function loadLaunchArgs() {
+    if (launchArgsLoading()) return;
+    setLaunchArgsLoading(true);
+    setLaunchArgsError('');
+    p.api('launch-args').then(value => {
+      const args = value.extra_args || '';
+      setLaunchArgs(args);
+      setSavedLaunchArgs(args);
+      setLaunchArgsLoaded(true);
+    }).catch(error => setLaunchArgsError(errorText(error))).finally(() => setLaunchArgsLoading(false));
+  }
+
+  createEffect(() => { if (props.active() && !launchArgsLoaded()) loadLaunchArgs(); });
+
+  async function saveLaunchArgs(event) {
+    event.preventDefault();
+    if (launchArgsBusy() || launchArgsLoading()) return;
+    setLaunchArgsBusy(true);
+    setLaunchArgsFeedback('Saving launch arguments…');
+    setLaunchArgsTone('wait');
+    try {
+      const saved = await p.api('launch-args', { extra_args: launchArgs() }, 'PUT');
+      const args = saved.extra_args || '';
+      setLaunchArgs(args);
+      setSavedLaunchArgs(args);
+      setLaunchArgsFeedback('Launch arguments saved. Changes take effect after the next game server restart.');
+      setLaunchArgsTone('');
+    } catch (error) {
+      setLaunchArgsFeedback(errorText(error));
+      setLaunchArgsTone('error');
+    } finally { setLaunchArgsBusy(false); }
+  }
+
+  function changeLaunchArgs(value) {
+    setLaunchArgs(value);
+    setLaunchArgsFeedback('');
+    setLaunchArgsTone('');
+  }
+
+  const launchArgsChanged = () => launchArgs() !== savedLaunchArgs();
+
   const [draft, setDraft] = createStore({});
   const [edited, setEdited] = createSignal(new Set());
   const [configBusy, setConfigBusy] = createSignal(false);
@@ -191,7 +241,7 @@ export default function Config(props) {
   const onlineMessage = () => !admins() ? p.errors.admins ? 'Online players unavailable until admin data loads.' : '' : !admins().server_running ? 'Start the server to pick from online players.' : !admins().players_available ? 'Player list unavailable until SourceMod bridge is ready.' : !admins().online?.length ? 'No human players currently online.' : '';
   const historyMessage = () => !admins() ? p.errors.admins ? 'Connected user history unavailable until admin data loads.' : '' : !history().length ? 'No connected player history recorded yet.' : !filtered().length ? 'No players match your filter.' : '';
   return <section id="view-config" aria-labelledby="title-config" hidden={!props.active()}>
-    <header class="view-heading"><div><h1 id="title-config">Config</h1><p>Edit desired settings, then push the saved values to the running server.</p></div><button type="button" disabled={p.loading.config || configBusy() || publicSettingsLoading()} onClick={() => { p.load('config'); p.load('admins'); loadPublicSettings(); }}>Refresh</button></header>
+    <header class="view-heading"><div><h1 id="title-config">Config</h1><p>Edit desired settings, then push the saved values to the running game.</p></div><button type="button" disabled={p.loading.config || configBusy() || publicSettingsLoading() || launchArgsLoading()} onClick={() => { p.load('config'); p.load('admins'); loadPublicSettings(); loadLaunchArgs(); }}>Refresh</button></header>
     <section class="public-settings" aria-labelledby="title-public-settings">
       <div class="admins-summary"><div><h2 id="title-public-settings">Public leaderboard</h2><p>Publish a separate, read-only leaderboard without exposing the management panel. Management access is always protected by your configured OIDC identity provider or the Basic Auth fallback (<code>PANEL_PASSWORD</code>, or the generated startup password). Keep the management panel behind an HTTPS reverse proxy and preserve the incoming <code>Host</code> header; in OIDC mode, the configured panel hostname must also match <code>PANEL_OIDC_ORIGIN</code>.</p></div></div>
       <Show when={publicSettingsLoading()}><p class="empty" role="status">Loading public leaderboard settings…</p></Show>
@@ -225,6 +275,17 @@ export default function Config(props) {
       <div class="admins-pickers"><div class="admins-picker"><div class="admins-subhead"><h4>Online players</h4><span class="annotation">{admins()?.server_running && admins()?.players_available ? `${(admins().online || []).length} online` : ''}</span></div><Show when={onlineMessage()}><p class="empty">{onlineMessage()}</p></Show><Show when={admins()?.server_running && admins()?.players_available && admins()?.online?.length}><ul class="admins-picker-list"><For each={admins().online}>{player => <li class="admins-picker-item"><div class="admins-picker-info"><strong>{player.name || player.steam2 || 'Unknown player'}</strong><span class="admins-picker-meta">{[player.team_name, player.steam2 || 'Authorizing SteamID…', matched(player)?.editable ? `Panel (${matched(player).flags})` : ''].filter(Boolean).join(' · ')}</span></div><PickerAction identity={player.steam2 || ''} label={player.name || ''} match={matched(player)} /></li>}</For></ul></Show></div>
       <div class="admins-picker"><div class="admins-subhead"><h4>Connected user history</h4><span class="annotation">{admins() ? filter().trim() ? `${filtered().length} of ${history().length}` : `${history().length} ${history().length === 1 ? 'player' : 'players'}` : ''}</span></div><div class="admins-filter"><label class="visually-hidden" for="admins-history-filter">Filter connected user history</label><input id="admins-history-filter" type="search" placeholder="Filter by name or SteamID" autocomplete="off" spellcheck="false" value={filter()} onInput={e => setFilter(e.currentTarget.value)} /></div><Show when={historyMessage()}><p class="empty">{historyMessage()}</p></Show><Show when={filtered().length}><ul class="admins-picker-list"><For each={filtered()}>{entry => <li class="admins-picker-item"><div class="admins-picker-info"><strong>{entry.name || entry.steam2 || entry.steam_id || 'Unknown player'}</strong><span class="admins-picker-meta">{[entry.steam2 || entry.steam_id, `${number.format(entry.points || 0)} pts`, seen(entry.last_seen), matched(entry)?.editable ? `Panel (${matched(entry).flags})` : ''].filter(Boolean).join(' · ')}</span></div><PickerAction identity={entry.steam2 || entry.steam_id || ''} label={entry.name || ''} match={matched(entry)} /></li>}</For></ul></Show></div></div>
       <form class="admins-manual" novalidate onSubmit={submit}><div class="admins-subhead"><h4>Manual SteamID entry</h4><span class="annotation">{editing() ? `Editing ${name() || editing()}` : ''}</span></div><div class="admins-manual-fields"><div class="admins-field"><label for="admin-identity">SteamID</label><input ref={identityInput} id="admin-identity" type="text" placeholder="STEAM_1:0:12345, [U:1:24690], or 7656119..." autocomplete="off" spellcheck="false" value={identity()} onInput={e => setIdentity(e.currentTarget.value)} /></div><div class="admins-field"><label for="admin-name">Name label (optional)</label><input id="admin-name" type="text" placeholder="Display label" autocomplete="off" value={name()} onInput={e => setName(e.currentTarget.value)} /></div><div class="admins-manual-actions"><button type="submit" class="primary" disabled={disabled()}>{editing() ? 'Update admin' : 'Save admin'}</button><Show when={editing()}><button type="button" disabled={disabled()} onClick={() => { reset(true); setAdminsFeedback(''); }}>Cancel edit</button></Show></div></div></form></div>
+    </section>
+    <section class="public-settings launch-args-settings" aria-labelledby="title-launch-args">
+      <div class="admins-summary"><div><h2 id="title-launch-args">Game launch arguments</h2><p>Add extra command-line arguments to the game server. These are saved persistently and applied the next time the game server starts.</p></div></div>
+      <Show when={launchArgsLoading()}><p class="empty" role="status">Loading launch arguments…</p></Show>
+      <Show when={launchArgsError()}><p class="empty" role="alert" data-tone="error">Launch arguments unavailable: {launchArgsError()} Refresh to retry.</p><button type="button" disabled={launchArgsLoading()} onClick={loadLaunchArgs}>Retry</button></Show>
+      <Show when={!launchArgsLoading() && !launchArgsError()}>
+        <form class="public-settings-form" onSubmit={saveLaunchArgs}>
+          <div class="public-settings-field"><label for="game-launch-args">Extra arguments</label><textarea id="game-launch-args" rows="4" spellcheck="false" autocomplete="off" placeholder="-console -insecure" value={launchArgs()} disabled={launchArgsBusy()} onInput={e => changeLaunchArgs(e.currentTarget.value)} /><small>Enter arguments separated by whitespace (for example, -console -insecure). Quotes are not interpreted, so arguments containing spaces are not supported. Leave blank to remove all extra arguments.</small></div>
+          <div class="config-actions"><p class="feedback" role="status" data-tone={launchArgsTone()}>{launchArgsFeedback()}</p><div class="actions"><button type="submit" disabled={launchArgsBusy() || !launchArgsChanged()}>{launchArgsBusy() ? 'Saving…' : 'Save launch arguments'}</button></div></div>
+        </form>
+      </Show>
     </section>
   </section>;
 }
