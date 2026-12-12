@@ -11,13 +11,14 @@ export async function api(endpoint, body, method = 'POST') {
   const hasBody = body !== undefined;
   const response = await fetch(`/api/${endpoint}`, {
     credentials: 'same-origin',
-    signal: AbortSignal.timeout(hasBody ? (endpoint.startsWith('config/') ? 45000 : 19000) : 6000),
+    signal: AbortSignal.timeout(hasBody ? (endpoint.startsWith('config/') ? 45000 : endpoint.startsWith('plugin-build/') ? 75000 : 19000) : 6000),
     ...(hasBody ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
   });
   if (response.status === 204) return;
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
     const error = new Error(payload?.error || `HTTP ${response.status}`);
+    error.diagnostics = payload?.diagnostics || '';
     error.status = response.status;
     throw error;
   }

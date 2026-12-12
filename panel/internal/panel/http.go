@@ -101,6 +101,11 @@ func (p *panel) handler(auth *panelAuth) http.Handler {
 			methodError(w, "GET, PUT")
 		}
 	})
+	apiMux.HandleFunc("/api/plugin-build/workspace", p.readWriteLimit(32<<20, p.pluginWorkspaceList, p.pluginWorkspaceUpload))
+	apiMux.HandleFunc("/api/plugin-build/file", readOnly(p.pluginWorkspaceFile))
+	apiMux.HandleFunc("/api/plugin-build/compile", p.mutation(p.pluginCompile))
+	apiMux.HandleFunc("/api/plugin-build/install", p.mutationWithLimit(32<<20, p.pluginPackageInstall))
+	apiMux.HandleFunc("/api/plugin-build/remove", p.mutation(p.pluginRemove))
 	apiMux.HandleFunc("/api/public-settings", p.readWrite(p.publicSettingsGet, p.publicSettingsSave))
 	apiMux.HandleFunc("/api/config/push", p.mutation(p.configAction(false)))
 	apiMux.HandleFunc("/api/config/pull", p.mutation(p.configAction(true)))

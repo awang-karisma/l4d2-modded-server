@@ -256,6 +256,43 @@ html:has(#view-commands:not([hidden])) { scroll-padding-top: min(35vh, 15rem); }
 .workshop-error { color: var(--alert); overflow-wrap: anywhere; margin-top: .5rem; }
 .workshop-results { margin-top: .7rem; }
 .workshop-controls { flex-wrap: wrap; }
+.plugin-build, .plugin-install, .installed-plugins { margin-top: 2rem; }
+.plugin-build-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; border-top: 1px solid var(--edge); padding: 1rem 0; }
+.plugin-build-heading h2 { font: 700 1.6rem/1.05 var(--display); }
+.plugin-build-heading p { margin-top: .35rem; max-width: 68ch; color: var(--muted); font-size: .88rem; }
+.plugin-picker-actions, .plugin-editor-actions { display: flex; flex: none; gap: .5rem; }
+.plugin-source-layout { display: grid; grid-template-columns: minmax(12rem, .75fr) minmax(0, 1.4fr); gap: 1rem; border-top: 1px solid var(--rule); padding-top: .85rem; }
+.plugin-source-browser, .plugin-source-editor { min-width: 0; }
+.plugin-source-list-head, .plugin-editor-head { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .5rem 0; }
+.plugin-source-list { max-height: 20rem; overflow: auto; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
+.plugin-source-list li { border-bottom: 1px solid var(--rule); }
+.plugin-source-file { display: flex; justify-content: space-between; align-items: center; gap: .6rem; width: 100%; min-width: 0; padding: .45rem .6rem; text-align: left; font: .8rem/1.35 var(--data); }
+.plugin-source-file span:first-child { overflow-wrap: anywhere; }
+.plugin-source-file[aria-current="true"] { color: var(--amber-light); border-color: var(--amber); background: #272819; }
+.plugin-source-editor textarea { display: block; width: 100%; min-height: 16rem; resize: vertical; padding: .7rem; border: 1px solid var(--edge); background: var(--inset); color: var(--text); caret-color: var(--amber); font: .85rem/1.5 var(--data); tab-size: 4; }
+.plugin-editor-actions { justify-content: flex-end; margin-top: .5rem; }
+.plugin-compile-controls, .plugin-install-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; border-top: 1px solid var(--rule); padding: .85rem 0; }
+.plugin-compile-controls select, .plugin-install-controls select { min-width: min(100%, 18rem); min-height: 2.5rem; padding: .4rem .6rem; border: 1px solid var(--edge); background: var(--inset); color: var(--text); }
+.plugin-compile-controls label, .plugin-install-controls label { font-weight: 600; }
+.plugin-install-controls .annotation { margin-left: auto; }
+.plugin-diagnostics { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: .75rem; border: 1px solid var(--edge); background: var(--inset); color: var(--text); font: .8rem/1.5 var(--data); }
+.plugin-package-preview { max-height: 14rem; overflow: auto; margin: 0; padding: .5rem 0; list-style: none; border-top: 1px solid var(--rule); }
+.plugin-package-preview li { display: flex; justify-content: space-between; gap: .75rem; padding: .35rem 0; border-bottom: 1px solid var(--rule); }
+.plugin-package-preview code { overflow-wrap: anywhere; font: .78rem/1.4 var(--data); }
+.plugin-row-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .4rem; }
+.plugin-row-actions .plugin-remove { color: var(--alert); }
+@media (max-width: 50rem) {
+  .plugin-source-layout { grid-template-columns: minmax(0, 1fr); }
+  .plugin-source-list { max-height: 12rem; }
+  .plugin-build-heading { flex-direction: column; }
+}
+@media (max-width: 37rem) {
+  .plugin-picker-actions { flex-wrap: wrap; }
+  .plugin-compile-controls > label, .plugin-install-controls > label { flex: 1 0 100%; }
+  .plugin-compile-controls select, .plugin-install-controls select { flex: 1 1 100%; }
+  .plugin-install-controls .annotation { width: 100%; margin-left: 0; }
+  .plugin-row-actions { flex-direction: column; }
+}
 
 .ledger-toolbar {
   display: flex; align-items: center; flex-wrap: wrap; gap: .55rem .8rem;

@@ -57,7 +57,7 @@ services:
       - ./config:/config:ro
       - ./mods/addons:/mods/addons
       - ./mods/sourcemod:/mods/sourcemod
-      - ./mods/cfg:/mods/cfg:ro
+      - ./mods/cfg:/mods/cfg
       - l4d2_data:/data
       - l4d2_logs:/server/left4dead2/logs
 
