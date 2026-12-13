@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,23 +56,17 @@ type PlayerInfo struct {
 	State     string `json:"state,omitempty"`
 }
 
-type pendingCmdRequest struct {
-	started  bool
-	items    []CommandInfo
-	doneChan chan struct{}
-}
-
-type pendingPlyRequest struct {
-	started  bool
-	items    []PlayerInfo
+// pendingRequest collects the items of one nonce-tagged bridge listing.
+type pendingRequest[T any] struct {
+	items    []T
 	doneChan chan struct{}
 }
 
 type commandsBridge struct {
 	mu         sync.Mutex
 	timeout    time.Duration
-	pendingCmd map[string]*pendingCmdRequest
-	pendingPly map[string]*pendingPlyRequest
+	pendingCmd map[string]*pendingRequest[CommandInfo]
+	pendingPly map[string]*pendingRequest[PlayerInfo]
 }
 
 func newNonce() (string, error) {
@@ -85,9 +80,22 @@ func newNonce() (string, error) {
 func newCommandsBridge() *commandsBridge {
 	return &commandsBridge{
 		timeout:    5 * time.Second,
-		pendingCmd: make(map[string]*pendingCmdRequest),
-		pendingPly: make(map[string]*pendingPlyRequest),
+		pendingCmd: make(map[string]*pendingRequest[CommandInfo]),
+		pendingPly: make(map[string]*pendingRequest[PlayerInfo]),
 	}
+}
+
+// decodeHexField decodes a hex-encoded bridge field. "-" and invalid hex both
+// decode to the empty string.
+func decodeHexField(field string) string {
+	if field == "-" {
+		return ""
+	}
+	raw, err := hex.DecodeString(field)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }
 
 func (b *commandsBridge) receive(line string) {
@@ -95,160 +103,111 @@ func (b *commandsBridge) receive(line string) {
 	if len(fields) < 3 {
 		return
 	}
-	prefix := fields[0]
-	nonce := fields[1]
-	action := fields[2]
+	switch fields[0] {
+	case cmdPrefix:
+		receiveBridgeFrame(b, b.pendingCmd, fields, 7, parseCommandItem)
+	case plyPrefix:
+		receiveBridgeFrame(b, b.pendingPly, fields, 9, parsePlayerItem)
+	}
+}
 
-	if prefix == cmdPrefix {
-		b.mu.Lock()
-		req, exists := b.pendingCmd[nonce]
-		b.mu.Unlock()
-		if !exists || req == nil {
+// receiveBridgeFrame applies one "<prefix> <nonce> <action> ..." frame to the
+// matching pending request. Unknown nonces and actions are ignored.
+func receiveBridgeFrame[T any](b *commandsBridge, pending map[string]*pendingRequest[T], fields []string, minItemFields int, parse func([]string) T) {
+	nonce, action := fields[1], fields[2]
+	b.mu.Lock()
+	req := pending[nonce]
+	b.mu.Unlock()
+	if req == nil {
+		return
+	}
+	switch action {
+	case "item":
+		if len(fields) < minItemFields {
 			return
 		}
-
-		switch action {
-		case "start":
-			b.mu.Lock()
-			req.started = true
-			b.mu.Unlock()
-		case "item":
-			if len(fields) < 7 {
-				return
-			}
-			name := fields[3]
-			adminFlags, _ := strconv.Atoi(fields[4])
-			var flagLetters, hexDesc, hexPlugin string
-			if len(fields) >= 8 {
-				flagLetters = fields[5]
-				if flagLetters == "-" {
-					flagLetters = ""
-				}
-				hexDesc = fields[6]
-				hexPlugin = fields[7]
-			} else {
-				flagLetters = ""
-				hexDesc = fields[5]
-				hexPlugin = fields[6]
-			}
-
-			desc := ""
-			if hexDesc != "-" {
-				if raw, err := hex.DecodeString(hexDesc); err == nil {
-					desc = string(raw)
-				}
-			}
-			plugin := ""
-			if hexPlugin != "-" {
-				if raw, err := hex.DecodeString(hexPlugin); err == nil {
-					plugin = string(raw)
-				}
-			}
-
-			params := inferCommandParams(name, desc)
-			if params == nil {
-				params = []CommandParam{}
-			}
-
-			cmd := CommandInfo{
-				Name:        name,
-				Description: desc,
-				Plugin:      plugin,
-				AdminFlags:  adminFlags,
-				FlagLetters: flagLetters,
-				Category:    categorizeCommand(name, desc),
-				Params:      params,
-			}
-			b.mu.Lock()
-			req.items = append(req.items, cmd)
-			b.mu.Unlock()
-		case "done":
-			b.mu.Lock()
-			delete(b.pendingCmd, nonce)
-			b.mu.Unlock()
-			select {
-			case <-req.doneChan:
-			default:
-				close(req.doneChan)
-			}
-		}
-	} else if prefix == plyPrefix {
+		item := parse(fields)
 		b.mu.Lock()
-		req, exists := b.pendingPly[nonce]
+		req.items = append(req.items, item)
 		b.mu.Unlock()
-		if !exists || req == nil {
-			return
-		}
-
-		switch action {
-		case "start":
-			b.mu.Lock()
-			req.started = true
-			b.mu.Unlock()
-		case "item":
-			if len(fields) < 9 {
-				return
-			}
-			userid, _ := strconv.Atoi(fields[3])
-			team, _ := strconv.Atoi(fields[4])
-			aliveInt, _ := strconv.Atoi(fields[5])
-			health, _ := strconv.Atoi(fields[6])
-			isBotInt, _ := strconv.Atoi(fields[7])
-			hexName := fields[8]
-
-			name := ""
-			if hexName != "-" {
-				if raw, err := hex.DecodeString(hexName); err == nil {
-					name = string(raw)
-				}
-			}
-
-			teamName := ""
-			switch team {
-			case 1:
-				teamName = "Spectator"
-			case 2:
-				teamName = "Survivor"
-			case 3:
-				teamName = "Infected"
-			}
-
-			var steamID, steam2 string
-			if len(fields) >= 10 && fields[9] != "-" {
-				if s2, s64, ok := parseSteamIdentity(fields[9]); ok {
-					steam2 = s2
-					steamID = s64
-				}
-			}
-
-			p := PlayerInfo{
-				UserID:   userid,
-				Name:     name,
-				Team:     team,
-				TeamName: teamName,
-				Alive:    aliveInt == 1,
-				Health:   health,
-				Bot:      isBotInt == 1,
-				SteamID:  steamID,
-				Steam2:   steam2,
-			}
-			b.mu.Lock()
-			req.items = append(req.items, p)
-			b.mu.Unlock()
-		case "done":
-			b.mu.Lock()
-			delete(b.pendingPly, nonce)
-			b.mu.Unlock()
-			select {
-			case <-req.doneChan:
-			default:
-				close(req.doneChan)
-			}
+	case "done":
+		b.mu.Lock()
+		delete(pending, nonce)
+		b.mu.Unlock()
+		select {
+		case <-req.doneChan:
+		default:
+			close(req.doneChan)
 		}
 	}
 }
 
-func (b *commandsBridge) fetchCommands(child *gameProcess) ([]CommandInfo, error) {
+func parseCommandItem(fields []string) CommandInfo {
+	name := fields[3]
+	adminFlags, _ := strconv.Atoi(fields[4])
+	var flagLetters, hexDesc, hexPlugin string
+	if len(fields) >= 8 {
+		flagLetters = fields[5]
+		if flagLetters == "-" {
+			flagLetters = ""
+		}
+		hexDesc, hexPlugin = fields[6], fields[7]
+	} else {
+		hexDesc, hexPlugin = fields[5], fields[6]
+	}
+	desc := decodeHexField(hexDesc)
+	params := inferCommandParams(name, desc)
+	if params == nil {
+		params = []CommandParam{}
+	}
+	return CommandInfo{
+		Name:        name,
+		Description: desc,
+		Plugin:      decodeHexField(hexPlugin),
+		AdminFlags:  adminFlags,
+		FlagLetters: flagLetters,
+		Category:    categorizeCommand(name, desc),
+		Params:      params,
+	}
+}
+
+func parsePlayerItem(fields []string) PlayerInfo {
+	userid, _ := strconv.Atoi(fields[3])
+	team, _ := strconv.Atoi(fields[4])
+	alive, _ := strconv.Atoi(fields[5])
+	health, _ := strconv.Atoi(fields[6])
+	bot, _ := strconv.Atoi(fields[7])
+	teamName := ""
+	switch team {
+	case 1:
+		teamName = "Spectator"
+	case 2:
+		teamName = "Survivor"
+	case 3:
+		teamName = "Infected"
+	}
+	var steamID, steam2 string
+	if len(fields) >= 10 && fields[9] != "-" {
+		if s2, s64, ok := parseSteamIdentity(fields[9]); ok {
+			steam2, steamID = s2, s64
+		}
+	}
+	return PlayerInfo{
+		UserID:   userid,
+		Name:     decodeHexField(fields[8]),
+		Team:     team,
+		TeamName: teamName,
+		Alive:    alive == 1,
+		Health:   health,
+		Bot:      bot == 1,
+		SteamID:  steamID,
+		Steam2:   steam2,
+	}
+}
+
+// fetchBridgeList sends "<command> <nonce>" to the game and waits for the
+// bridge to finish the matching listing. A timeout of 0 uses b.timeout.
+func fetchBridgeList[T any](b *commandsBridge, child *gameProcess, pending map[string]*pendingRequest[T], command, what string, timeout time.Duration) ([]T, error) {
 	if child == nil {
 		return nil, errNotRunning
 	}
@@ -256,43 +215,41 @@ func (b *commandsBridge) fetchCommands(child *gameProcess) ([]CommandInfo, error
 	if err != nil {
 		return nil, err
 	}
-	done := make(chan struct{})
-	req := &pendingCmdRequest{doneChan: done, items: []CommandInfo{}}
-
+	req := &pendingRequest[T]{doneChan: make(chan struct{}), items: []T{}}
 	b.mu.Lock()
-	b.pendingCmd[nonce] = req
+	pending[nonce] = req
+	if timeout <= 0 {
+		timeout = b.timeout
+	}
 	b.mu.Unlock()
-
 	defer func() {
 		b.mu.Lock()
-		delete(b.pendingCmd, nonce)
+		delete(pending, nonce)
 		b.mu.Unlock()
 	}()
-
-	if err := child.write("sm_panel_commands " + nonce); err != nil {
-		return nil, err
-	}
-
-	timeout := b.timeout
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
 
+	if err := child.write(command + " " + nonce); err != nil {
+		return nil, err
+	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
-
 	select {
-	case <-done:
+	case <-req.doneChan:
 		b.mu.Lock()
-		res := make([]CommandInfo, len(req.items))
-		copy(res, req.items)
-		b.mu.Unlock()
-		return res, nil
+		defer b.mu.Unlock()
+		return slices.Clone(req.items), nil
 	case <-timer.C:
-		return nil, errors.New("timeout waiting for command list")
+		return nil, errors.New("timeout waiting for " + what + " list")
 	case <-child.done:
 		return nil, errNotRunning
 	}
+}
+
+func (b *commandsBridge) fetchCommands(child *gameProcess) ([]CommandInfo, error) {
+	return fetchBridgeList(b, child, b.pendingCmd, "sm_panel_commands", "command", 0)
 }
 
 func (b *commandsBridge) fetchPlayers(child *gameProcess) ([]PlayerInfo, error) {
@@ -300,54 +257,7 @@ func (b *commandsBridge) fetchPlayers(child *gameProcess) ([]PlayerInfo, error) 
 }
 
 func (b *commandsBridge) fetchPlayersTimeout(child *gameProcess, timeout time.Duration) ([]PlayerInfo, error) {
-	if child == nil {
-		return nil, errNotRunning
-	}
-	nonce, err := newNonce()
-	if err != nil {
-		return nil, err
-	}
-	done := make(chan struct{})
-	req := &pendingPlyRequest{doneChan: done, items: []PlayerInfo{}}
-
-	b.mu.Lock()
-	b.pendingPly[nonce] = req
-	b.mu.Unlock()
-
-	defer func() {
-		b.mu.Lock()
-		delete(b.pendingPly, nonce)
-		b.mu.Unlock()
-	}()
-
-	if err := child.write("sm_panel_players " + nonce); err != nil {
-		return nil, err
-	}
-
-	if timeout <= 0 {
-		b.mu.Lock()
-		timeout = b.timeout
-		b.mu.Unlock()
-	}
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
-
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-
-	select {
-	case <-done:
-		b.mu.Lock()
-		res := make([]PlayerInfo, len(req.items))
-		copy(res, req.items)
-		b.mu.Unlock()
-		return res, nil
-	case <-timer.C:
-		return nil, errors.New("timeout waiting for player list")
-	case <-child.done:
-		return nil, errNotRunning
-	}
+	return fetchBridgeList(b, child, b.pendingPly, "sm_panel_players", "player", timeout)
 }
 
 func (s *supervisor) invalidateCommands() {

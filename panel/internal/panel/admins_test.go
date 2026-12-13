@@ -270,7 +270,7 @@ func TestBridgePlayerSteam64AndTimeout(t *testing.T) {
 	b.timeout = 5 * time.Second
 	nonce := "0123456789abcdef0123456789abcdef"
 	done := make(chan struct{})
-	req := &pendingPlyRequest{doneChan: done, items: []PlayerInfo{}}
+	req := &pendingRequest[PlayerInfo]{doneChan: done, items: []PlayerInfo{}}
 	b.pendingPly[nonce] = req
 
 	b.receive("[L4D2PLY/1] " + nonce + " start")

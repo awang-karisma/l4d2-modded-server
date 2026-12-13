@@ -1025,7 +1025,7 @@ func TestCommandsBridgeStreamingAndTimeout(t *testing.T) {
 	b := newCommandsBridge()
 	nonce := "0123456789abcdef0123456789abcdef"
 	doneCmd := make(chan struct{})
-	reqCmd := &pendingCmdRequest{doneChan: doneCmd, items: []CommandInfo{}}
+	reqCmd := &pendingRequest[CommandInfo]{doneChan: doneCmd, items: []CommandInfo{}}
 	b.pendingCmd[nonce] = reqCmd
 
 	b.receive("[L4D2CMD/1] " + nonce + " start")
@@ -1048,7 +1048,7 @@ func TestCommandsBridgeStreamingAndTimeout(t *testing.T) {
 
 	// 2. Line streaming for players
 	donePly := make(chan struct{})
-	reqPly := &pendingPlyRequest{doneChan: donePly, items: []PlayerInfo{}}
+	reqPly := &pendingRequest[PlayerInfo]{doneChan: donePly, items: []PlayerInfo{}}
 	b.pendingPly[nonce] = reqPly
 
 	b.receive("[L4D2PLY/1] " + nonce + " start")
