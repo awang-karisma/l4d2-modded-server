@@ -1,25 +1,15 @@
 package panel
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
-	"errors"
-	"io"
 	"net"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"l4d2panel/internal/rcon"
 	"l4d2panel/internal/steamid"
-)
-
-const (
-	rconResponseVal  int32 = 0
-	rconExecCommand  int32 = 2
-	rconAuthResponse int32 = 2
-	rconAuth         int32 = 3
 )
 
 var (
@@ -47,43 +37,6 @@ type queryInfo struct {
 	MapChanges          *int    `json:"map_changes"`
 	Connects            *int    `json:"connects"`
 	EngineUptimeMinutes int     `json:"engine_uptime_minutes"`
-}
-
-func writeRCONPacket(w io.Writer, id, packetType int32, body string) error {
-	size := int32(10 + len(body))
-	buf := make([]byte, 4+size)
-	binary.LittleEndian.PutUint32(buf[0:4], uint32(size))
-	binary.LittleEndian.PutUint32(buf[4:8], uint32(id))
-	binary.LittleEndian.PutUint32(buf[8:12], uint32(packetType))
-	copy(buf[12:], body)
-	buf[len(buf)-2] = 0
-	buf[len(buf)-1] = 0
-	_, err := w.Write(buf)
-	return err
-}
-
-func readRCONPacket(r io.Reader) (id, packetType int32, body string, err error) {
-	var sizeBuf [4]byte
-	if _, err := io.ReadFull(r, sizeBuf[:]); err != nil {
-		return 0, 0, "", err
-	}
-	size := int32(binary.LittleEndian.Uint32(sizeBuf[:]))
-	if size < 10 || size > 65536 {
-		return 0, 0, "", errors.New("invalid rcon packet size")
-	}
-	data := make([]byte, size)
-	if _, err := io.ReadFull(r, data); err != nil {
-		return 0, 0, "", err
-	}
-	id = int32(binary.LittleEndian.Uint32(data[0:4]))
-	packetType = int32(binary.LittleEndian.Uint32(data[4:8]))
-	bodyBytes := data[8:]
-	if idx := bytes.IndexByte(bodyBytes, 0); idx >= 0 {
-		body = string(bodyBytes[:idx])
-	} else {
-		body = string(bodyBytes)
-	}
-	return id, packetType, body, nil
 }
 
 func collapseASCIISpaces(s string) string {
@@ -266,46 +219,30 @@ func queryRCONFull(ctx context.Context, target, rconPassword string) (queryInfo,
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(1500 * time.Millisecond))
 
-	if err := writeRCONPacket(conn, 1, rconAuth, rconPassword); err != nil {
-		return queryInfo{}, nil
-	}
-	for {
-		respID, respType, _, err := readRCONPacket(conn)
-		if err != nil {
-			return queryInfo{}, nil
-		}
-		if respType == rconResponseVal {
-			continue
-		}
-		if respType == rconAuthResponse {
-			if respID == -1 {
-				return queryInfo{}, nil
-			}
-			break
-		}
+	if err := rcon.Authenticate(conn, 1, rconPassword); err != nil {
 		return queryInfo{}, nil
 	}
 
-	if err := writeRCONPacket(conn, 2, rconExecCommand, "status"); err != nil {
+	if err := rcon.WritePacket(conn, 2, rcon.ExecCommand, "status"); err != nil {
 		return queryInfo{}, nil
 	}
-	_, respType, body, err := readRCONPacket(conn)
-	if err != nil || respType != rconResponseVal {
+	_, respType, body, err := rcon.ReadPacket(conn)
+	if err != nil || respType != rcon.ResponseValue {
 		return queryInfo{}, nil
 	}
 	info, players := parseStatusFull(body)
 	if info.Reachable {
 		_ = conn.SetDeadline(time.Now().Add(350 * time.Millisecond))
-		if err := writeRCONPacket(conn, 3, rconExecCommand, "stats"); err == nil {
+		if err := rcon.WritePacket(conn, 3, rcon.ExecCommand, "stats"); err == nil {
 			for {
-				respID, respType, statsBody, err := readRCONPacket(conn)
+				respID, respType, statsBody, err := rcon.ReadPacket(conn)
 				if err != nil {
 					break
 				}
 				if respID != 3 {
 					continue
 				}
-				if respType == rconResponseVal {
+				if respType == rcon.ResponseValue {
 					parseRCONStats(statsBody, &info)
 				}
 				break

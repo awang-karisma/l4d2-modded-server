@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"l4d2panel/internal/mapfile"
+	"l4d2panel/internal/rcon"
 )
 
 func TestRequestGuards(t *testing.T) {
@@ -227,32 +228,32 @@ func TestRCONQuery(t *testing.T) {
 		}
 		defer conn.Close()
 
-		id, pType, body, err := readRCONPacket(conn)
+		id, pType, body, err := rcon.ReadPacket(conn)
 		if err != nil {
 			serverErr <- err
 			return
 		}
-		if pType != rconAuth || body != testPassword {
+		if pType != rcon.Auth || body != testPassword {
 			serverErr <- errors.New("unexpected auth packet")
 			return
 		}
 
 		// SRCDS quirk: send empty type 0 packet before type 2 auth response
-		if err := writeRCONPacket(conn, id, rconResponseVal, ""); err != nil {
+		if err := rcon.WritePacket(conn, id, rcon.ResponseValue, ""); err != nil {
 			serverErr <- err
 			return
 		}
-		if err := writeRCONPacket(conn, id, rconAuthResponse, ""); err != nil {
+		if err := rcon.WritePacket(conn, id, rcon.AuthResponse, ""); err != nil {
 			serverErr <- err
 			return
 		}
 
-		cmdID, cmdType, cmdBody, err := readRCONPacket(conn)
+		cmdID, cmdType, cmdBody, err := rcon.ReadPacket(conn)
 		if err != nil {
 			serverErr <- err
 			return
 		}
-		if cmdType != rconExecCommand || cmdBody != "status" {
+		if cmdType != rcon.ExecCommand || cmdBody != "status" {
 			serverErr <- errors.New("unexpected exec packet")
 			return
 		}
@@ -262,7 +263,7 @@ func TestRCONQuery(t *testing.T) {
 			"udp/ip  : 127.0.0.1:27015 [ public same ]\n" +
 			"map     : c2m1_highway\n" +
 			"players : 3 humans, 1 bot (8 max)\n"
-		if err := writeRCONPacket(conn, cmdID, rconResponseVal, statusReply); err != nil {
+		if err := rcon.WritePacket(conn, cmdID, rcon.ResponseValue, statusReply); err != nil {
 			serverErr <- err
 			return
 		}
@@ -289,8 +290,8 @@ func TestRCONQuery(t *testing.T) {
 			return
 		}
 		defer conn.Close()
-		_, _, _, _ = readRCONPacket(conn)
-		_ = writeRCONPacket(conn, -1, rconAuthResponse, "")
+		_, _, _, _ = rcon.ReadPacket(conn)
+		_ = rcon.WritePacket(conn, -1, rcon.AuthResponse, "")
 	}()
 	if failInfo := queryRCON(context.Background(), failListener.Addr().String(), "wrong-password"); failInfo.Reachable {
 		t.Fatal("expected query to be unreachable on failed auth")

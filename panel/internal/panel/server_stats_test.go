@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"l4d2panel/internal/rcon"
 )
 
 func TestParseStatusFullAndRCONStats(t *testing.T) {
@@ -101,23 +103,23 @@ func TestQueryRCONFullStatusAndStats(t *testing.T) {
 		}
 		defer conn.Close()
 		for {
-			id, ptype, body, err := readRCONPacket(conn)
+			id, ptype, body, err := rcon.ReadPacket(conn)
 			if err != nil {
 				return
 			}
 			switch ptype {
-			case rconAuth:
+			case rcon.Auth:
 				if body == "secret" {
-					_ = writeRCONPacket(conn, id, rconAuthResponse, "")
+					_ = rcon.WritePacket(conn, id, rcon.AuthResponse, "")
 				} else {
-					_ = writeRCONPacket(conn, -1, rconAuthResponse, "")
+					_ = rcon.WritePacket(conn, -1, rcon.AuthResponse, "")
 				}
-			case rconExecCommand:
+			case rcon.ExecCommand:
 				switch body {
 				case "status":
-					_ = writeRCONPacket(conn, id, rconResponseVal, "hostname: Mock L4D2\nversion : 2.2.2.8 secure\nmap     : c2m1_highway\nplayers : 1 humans, 0 bots (4 max)\n# 7 1 \"Zoey\" STEAM_1:0:100 05:00 25 0 active 127.0.0.1:27005\n")
+					_ = rcon.WritePacket(conn, id, rcon.ResponseValue, "hostname: Mock L4D2\nversion : 2.2.2.8 secure\nmap     : c2m1_highway\nplayers : 1 humans, 0 bots (4 max)\n# 7 1 \"Zoey\" STEAM_1:0:100 05:00 25 0 active 127.0.0.1:27005\n")
 				case "stats":
-					_ = writeRCONPacket(conn, id, rconResponseVal, "CPU   In    Out   Uptime  Users   FPS    Players\n 5.00  1.10  2.20       60     5   29.97       1\n")
+					_ = rcon.WritePacket(conn, id, rcon.ResponseValue, "CPU   In    Out   Uptime  Users   FPS    Players\n 5.00  1.10  2.20       60     5   29.97       1\n")
 				}
 			}
 		}
