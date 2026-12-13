@@ -189,7 +189,7 @@ done
 		missing(game, path)
 	}
 	for path, want := range map[string]string{
-		"cfg/server.cfg": "primary config", "host.txt": "server host", "motd.txt": "old message", "cfg/sub/setting.cfg": "custom config", "addons/sourcemod/plugins/basecommands.smx": "bundled", "addons/sourcemod/plugins/nested/other.smx": "nested",
+		"cfg/server.cfg": "overlay config", "host.txt": "server host", "motd.txt": "old message", "cfg/sub/setting.cfg": "custom config", "addons/sourcemod/plugins/basecommands.smx": "bundled", "addons/sourcemod/plugins/nested/other.smx": "nested",
 	} {
 		if got := get(game, path); got != want {
 			t.Fatalf("%s: got %q, want %q", path, got, want)
@@ -202,9 +202,9 @@ done
 	maps("bundled_map", "c1m1_hotel", "custom_map", "foreign_map")
 	request("maps", `{"name":"custom_map"}`, 204)
 	request("maps", `{"name":"skipped_map"}`, 404)
-	put(config, "server.cfg", "updated config")
+	put(mods, "cfg/server.cfg", "updated config")
 	request("server", `{"action":"start"}`, 409)
-	if got := get(game, "cfg/server.cfg"); got != "primary config" {
+	if got := get(game, "cfg/server.cfg"); got != "overlay config" {
 		t.Fatal("start conflict modified live configuration")
 	}
 	first, _ := s.status()
@@ -273,4 +273,34 @@ done
 	maps("bundled_map", "c1m1_hotel", "custom_map", "foreign_map")
 	remove(game, "cfg/server.cfg")
 	request("server", `{"action":"start"}`, 204)
+}
+
+func TestLegacyServerConfigMigration(t *testing.T) {
+	root := t.TempDir()
+	game := filepath.Join(root, "game")
+	mods := filepath.Join(root, "mods")
+	config := filepath.Join(root, "config")
+	file(t, filepath.Join(config, "server.cfg"), []byte("legacy settings\n"), 0644)
+	launch := launchConfig{gameDir: game, modsDir: mods, configDir: config}
+	logs := &logRing{}
+	if err := launch.prepare(logs); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{filepath.Join(config, "server.cfg"), filepath.Join(mods, "cfg/server.cfg"), filepath.Join(game, "cfg/server.cfg")} {
+		data, err := os.ReadFile(name)
+		if err != nil || string(data) != "legacy settings\n" {
+			t.Fatalf("%s = %q, err=%v", name, data, err)
+		}
+	}
+	file(t, filepath.Join(config, "server.cfg"), []byte("later legacy change\n"), 0644)
+	if err := launch.prepare(logs); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(game, "cfg/server.cfg"))
+	if err != nil || string(data) != "legacy settings\n" {
+		t.Fatalf("overlay did not retain precedence: %q, err=%v", data, err)
+	}
+	if !strings.Contains(strings.Join(logs.snapshot(), "\n"), "takes precedence") {
+		t.Fatal("expected warning about retained legacy config")
+	}
 }

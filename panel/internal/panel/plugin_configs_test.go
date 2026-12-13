@@ -13,6 +13,7 @@ import (
 
 func TestParsePluginConfigPath(t *testing.T) {
 	allowed := []string{
+		"cfg/server.cfg",
 		"cfg/sourcemod/sourcemod.cfg",
 		"cfg/sourcemod/sub/l4d2_plugin.cfg",
 		"addons/sourcemod/configs/core.cfg",
@@ -34,7 +35,6 @@ func TestParsePluginConfigPath(t *testing.T) {
 	denied := []string{
 		"",
 		"/",
-		"cfg/server.cfg",
 		"cfg/autoexec.cfg",
 		"cfg/sourcemod",
 		"cfg/sourcemod/",
@@ -88,6 +88,7 @@ func TestPluginConfigsLifecycleAndSecurity(t *testing.T) {
 
 	// Seed modsDir overlay files (including an unstarted file and an ignored symlink).
 	file(t, filepath.Join(modsDir, "cfg/sourcemod/overlay_plugin.cfg"), []byte("sm_overlay_cvar \"1\"\n"), 0644)
+	file(t, filepath.Join(modsDir, "cfg/server.cfg"), []byte("hostname \"Overlay\"\n"), 0644)
 	file(t, filepath.Join(modsDir, "sourcemod/configs/nested/custom.json"), []byte("{\"enabled\":true}\n"), 0644)
 	file(t, filepath.Join(modsDir, "sourcemod/configs/.gitkeep"), []byte{}, 0644)
 	file(t, filepath.Join(dir, "secret.txt"), []byte("secret"), 0644)
@@ -96,12 +97,12 @@ func TestPluginConfigsLifecycleAndSecurity(t *testing.T) {
 	}
 
 	p := &panel{
-		game:    &supervisor{launch: launchConfig{gameDir: gameDir, modsDir: modsDir, configDir: configDir}, stats: stats, state: "stopped"},
-		stats:   stats,
-		gameDir: gameDir,
-		modsDir: modsDir,
+		game:      &supervisor{launch: launchConfig{gameDir: gameDir, modsDir: modsDir, configDir: configDir}, stats: stats, state: "stopped"},
+		stats:     stats,
+		gameDir:   gameDir,
+		modsDir:   modsDir,
 		operation: make(chan struct{}, 1),
-		ctx:     t.Context(),
+		ctx:       t.Context(),
 	}
 	handler := p.handler(newBasicAuth("secret"))
 
@@ -141,18 +142,29 @@ func TestPluginConfigsLifecycleAndSecurity(t *testing.T) {
 	wantPaths := []string{
 		"addons/sourcemod/configs/core.cfg",
 		"addons/sourcemod/configs/nested/custom.json",
+		"cfg/server.cfg",
 		"cfg/sourcemod/overlay_plugin.cfg",
 		"cfg/sourcemod/runtime_plugin.cfg",
 	}
 	if strings.Join(gotPaths, ",") != strings.Join(wantPaths, ",") {
 		t.Fatalf("listed paths = %v, want %v", gotPaths, wantPaths)
 	}
+	w = req(http.MethodGet, "/api/plugin-configs/file?path=cfg/server.cfg", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("read server config status %d: %s", w.Code, w.Body.String())
+	}
+	var serverFile pluginConfigFile
+	if err := json.Unmarshal(w.Body.Bytes(), &serverFile); err != nil {
+		t.Fatal(err)
+	}
+	if serverFile.Content != "hostname \"Overlay\"\n" || serverFile.Source != "overlay" || !serverFile.CanReloadConfig || serverFile.ConfigReloadHint != "exec server.cfg" || serverFile.CanReloadPlugin {
+		t.Fatalf("unexpected server config: %+v", serverFile)
+	}
 
-	// 2. Deny reading symlink, server.cfg, or admins_simple.ini.
+	// 2. Deny reading symlinks and admins_simple.ini.
 	for _, bad := range []string{
 		"addons/sourcemod/configs/escape.cfg",
 		"addons/sourcemod/configs/admins_simple.ini",
-		"cfg/server.cfg",
 		"../secret.txt",
 	} {
 		w := req(http.MethodGet, "/api/plugin-configs/file?path="+bad, nil)
@@ -201,6 +213,16 @@ func TestPluginConfigsLifecycleAndSecurity(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("save runtime status %d: %s", w.Code, w.Body.String())
 	}
+	w = req(http.MethodPost, "/api/plugin-configs/file", map[string]string{
+		"path": "cfg/server.cfg", "content": "hostname \"Panel\"\n",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("save server config status %d: %s", w.Code, w.Body.String())
+	}
+	serverOverlay, err := os.ReadFile(filepath.Join(modsDir, "cfg/server.cfg"))
+	if err != nil || string(serverOverlay) != "hostname \"Overlay\"\n" {
+		t.Fatalf("server overlay changed: %q (err=%v)", serverOverlay, err)
+	}
 	// Verify modsDir remained untouched while gameDir has the new content.
 	modsBytes, err := os.ReadFile(filepath.Join(modsDir, "cfg/sourcemod/overlay_plugin.cfg"))
 	if err != nil || string(modsBytes) != "sm_overlay_cvar \"1\"\n" {
@@ -230,6 +252,18 @@ func TestPluginConfigsLifecycleAndSecurity(t *testing.T) {
 	reappliedRuntime, err := os.ReadFile(filepath.Join(gameDir, "cfg/sourcemod/runtime_plugin.cfg"))
 	if err != nil || string(reappliedRuntime) != "sm_runtime_cvar \"99\"\n" {
 		t.Fatalf("expected panel runtime edit to survive rebuild, got %q (err=%v)", reappliedRuntime, err)
+	}
+	serverConfig, err := os.ReadFile(filepath.Join(gameDir, "cfg/server.cfg"))
+	if err != nil || string(serverConfig) != "hostname \"Panel\"\n" {
+		t.Fatalf("expected server config override after restart, got %q (err=%v)", serverConfig, err)
+	}
+	w = req(http.MethodPost, "/api/plugin-configs/reset", map[string]string{"path": "cfg/server.cfg"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("reset server config status %d: %s", w.Code, w.Body.String())
+	}
+	serverConfig, err = os.ReadFile(filepath.Join(gameDir, "cfg/server.cfg"))
+	if err != nil || string(serverConfig) != "hostname \"Overlay\"\n" {
+		t.Fatalf("expected restored server overlay, got %q (err=%v)", serverConfig, err)
 	}
 
 	// 7. Reset overlay_plugin.cfg back to mods/ overlay; reject reset for runtime-only file.
@@ -321,11 +355,11 @@ func TestPluginConfigReloadClassificationAndExecution(t *testing.T) {
 
 	// Verify reload classification per config type.
 	for _, tc := range []struct {
-		path         string
-		canCfg       bool
-		hint         string
-		canPlugin    bool
-		suggested    string
+		path      string
+		canCfg    bool
+		hint      string
+		canPlugin bool
+		suggested string
 	}{
 		{"cfg/sourcemod/l4d2_multislots.cfg", true, "exec sourcemod/l4d2_multislots.cfg", true, "l4d2_multislots.smx"},
 		{"cfg/sourcemod/notes.txt", false, "", true, ""},

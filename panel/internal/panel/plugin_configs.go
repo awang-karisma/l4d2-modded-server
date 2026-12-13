@@ -31,6 +31,7 @@ type pluginConfigScope struct {
 var pluginConfigScopes = []pluginConfigScope{
 	{id: "cfg/sourcemod", modsSub: "cfg/sourcemod", gameSub: "cfg/sourcemod"},
 	{id: "addons/sourcemod/configs", modsSub: "sourcemod/configs", gameSub: "addons/sourcemod/configs"},
+	{id: "cfg", modsSub: "cfg", gameSub: "cfg"},
 }
 
 var allowedPluginConfigExts = map[string]bool{
@@ -148,6 +149,9 @@ func matchPluginForConfig(rel string, enabledPlugins []string) string {
 }
 
 func classifyPluginConfigReload(scope pluginConfigScope, rel string, enabledPlugins []string) (canReloadConfig bool, configCmd string, canReloadPlugin bool, suggestedPlugin string) {
+	if scope.id == "cfg" {
+		return true, "exec server.cfg", false, ""
+	}
 	if scope.id == "cfg/sourcemod" {
 		if strings.EqualFold(path.Ext(rel), ".cfg") {
 			if cmd, ok := formatExecConfigCmd(rel); ok {
@@ -197,6 +201,9 @@ func parsePluginConfigPath(raw string) (pluginConfigScope, string, string, bool)
 	for _, scope := range pluginConfigScopes {
 		prefix := scope.gameSub + "/"
 		if rel, ok := strings.CutPrefix(raw, prefix); ok && rel != "" {
+			if scope.id == "cfg" && rel != "server.cfg" {
+				return pluginConfigScope{}, "", "", false
+			}
 			base := path.Base(rel)
 			if strings.EqualFold(base, "README.md") {
 				return pluginConfigScope{}, "", "", false
@@ -272,6 +279,20 @@ func scanPluginConfigRoot(baseDir string, useMods bool) (map[string]scannedConfi
 		sub := scope.gameSub
 		if useMods {
 			sub = scope.modsSub
+		}
+		if scope.id == "cfg" {
+			name := sub + "/server.cfg"
+			info, err := root.Lstat(name)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if info.Mode().IsRegular() {
+				found["cfg/server.cfg"] = scannedConfigMeta{size: info.Size(), modifiedAt: info.ModTime().Unix()}
+			}
+			continue
 		}
 		exists, err := optionalDir(root, sub)
 		if err != nil {

@@ -3,6 +3,7 @@ package panel
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -89,6 +90,25 @@ func (c launchConfig) prepareWithState(logs *logRing, panelAdmins []panelAdmin, 
 	if config != nil {
 		defer config.Close()
 	}
+	legacy, err := optionalRegular(config, "server.cfg")
+	if err != nil {
+		return fmt.Errorf("check legacy server.cfg: %w", err)
+	}
+	if legacy != nil {
+		if mods == nil {
+			if err := os.MkdirAll(c.modsDir, 0755); err != nil {
+				return fmt.Errorf("create mods directory for server.cfg migration: %w", err)
+			}
+			mods, err = os.OpenRoot(c.modsDir)
+			if err != nil {
+				return fmt.Errorf("open mods directory for server.cfg migration: %w", err)
+			}
+			defer mods.Close()
+		}
+		if err := migrateServerConfig(config, mods, legacy.Mode().Perm(), logs); err != nil {
+			return fmt.Errorf("migrate config/server.cfg to mods/cfg/server.cfg: %w", err)
+		}
+	}
 	if err := os.MkdirAll(c.gameDir, 0755); err != nil {
 		return fmt.Errorf("create game directory: %w", err)
 	}
@@ -126,7 +146,6 @@ func (c launchConfig) prepareWithState(logs *logRing, panelAdmins []panelAdmin, 
 		name, target string
 		nonEmpty     bool
 	}{
-		{"server.cfg", "cfg/server.cfg", false},
 		{"host.txt", "host.txt", true},
 		{"motd.txt", "motd.txt", true},
 	} {
@@ -142,6 +161,41 @@ func (c launchConfig) prepareWithState(logs *logRing, panelAdmins []panelAdmin, 
 	if err := syncPluginConfigs(game, hasFramework, pluginConfigs); err != nil {
 		return fmt.Errorf("sync plugin configs: %w", err)
 	}
+	return nil
+}
+
+func migrateServerConfig(config, mods *os.Root, mode fs.FileMode, logs *logRing) error {
+	if err := mods.MkdirAll("cfg", 0755); err != nil {
+		return err
+	}
+	file, err := mods.OpenFile("cfg/server.cfg", os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if errors.Is(err, fs.ErrExist) {
+		info, statErr := mods.Lstat("cfg/server.cfg")
+		if statErr != nil {
+			return statErr
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("refusing non-regular mods/cfg/server.cfg; legacy config/server.cfg is unchanged")
+		}
+		logs.add("[panel] Legacy config/server.cfg is retained but mods/cfg/server.cfg takes precedence; reconcile them if needed.")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	source, err := config.Open("server.cfg")
+	if err != nil {
+		file.Close()
+		mods.Remove("cfg/server.cfg")
+		return err
+	}
+	_, copyErr := io.Copy(file, source)
+	err = errors.Join(copyErr, source.Close(), file.Close())
+	if err != nil {
+		mods.Remove("cfg/server.cfg")
+		return err
+	}
+	logs.add("[panel] Migrated config/server.cfg to mods/cfg/server.cfg; the legacy file is retained but no longer used.")
 	return nil
 }
 

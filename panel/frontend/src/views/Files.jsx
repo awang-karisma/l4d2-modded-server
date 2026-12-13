@@ -4,6 +4,7 @@ import { bytes } from './Maps';
 
 const scopes = [
   ['all', 'All'],
+  ['cfg', 'Server config'],
   ['cfg/sourcemod', 'cfg/sourcemod'],
   ['addons/sourcemod/configs', 'addons/sourcemod/configs'],
 ];
@@ -18,7 +19,7 @@ const utf8Encoder = new TextEncoder();
 
 function buildTree(files) {
   const roots = new Map();
-  for (const scopeId of ['cfg/sourcemod', 'addons/sourcemod/configs']) {
+  for (const scopeId of ['cfg', 'cfg/sourcemod', 'addons/sourcemod/configs']) {
     roots.set(scopeId, { name: scopeId, path: scopeId, dirs: new Map(), files: [] });
   }
   for (const file of files) {
@@ -127,11 +128,11 @@ export default function Files(props) {
 
   const listMessage = () =>
     p.errors['plugin-configs'] && !p.data['plugin-configs']
-      ? `Plugin config list unavailable: ${p.errors['plugin-configs']}`
+      ? `Config file list unavailable: ${p.errors['plugin-configs']}`
       : !p.data['plugin-configs']
-        ? 'Scanning plugin config files…'
+        ? 'Scanning config files…'
         : !allFiles().length
-          ? 'No plugin config files found under cfg/sourcemod/ or addons/sourcemod/configs/.'
+          ? 'No editable server or plugin config files found.'
           : !filtered().length
             ? 'No config files match your filter.'
             : '';
@@ -331,15 +332,15 @@ export default function Files(props) {
       <header class="view-heading">
         <div>
           <h1 id="title-files">Files</h1>
-          <p>Browse and edit SourceMod plugin config files under <code>cfg/sourcemod/</code> and <code>addons/sourcemod/configs/</code>.</p>
+          <p>Browse and edit <code>cfg/server.cfg</code> and SourceMod plugin config files under <code>cfg/sourcemod/</code> and <code>addons/sourcemod/configs/</code>.</p>
         </div>
         <button type="button" disabled={p.loading['plugin-configs'] || saving()} onClick={refreshAll}>Refresh</button>
       </header>
 
       <div class="files-layout">
-        <aside class="files-browser" aria-label="Plugin config browser">
+        <aside class="files-browser" aria-label="Config file browser">
           <div class="files-search-bar">
-            <label class="visually-hidden" for="files-filter">Filter plugin config files</label>
+            <label class="visually-hidden" for="files-filter">Filter config files</label>
             <input
               id="files-filter"
               type="search"
@@ -372,7 +373,7 @@ export default function Files(props) {
                 : 'Loading…'}
             </span>
           </div>
-          <div class="files-tree" role="region" aria-label="Plugin config directory tree">
+          <div class="files-tree" role="region" aria-label="Config directory tree">
             <Show when={listMessage()}>
               <p class="empty" role="status" data-tone={p.errors['plugin-configs'] && !p.data['plugin-configs'] ? 'error' : ''}>
                 {listMessage()}
@@ -382,14 +383,14 @@ export default function Files(props) {
           </div>
         </aside>
 
-        <div class="files-editor" aria-label="Plugin config editor">
+        <div class="files-editor" aria-label="Config file editor">
           <Show
             when={selectedPath()}
             fallback={
               <div class="files-empty-prompt">
-                <p class="empty">Select a plugin config file from the browser to view and edit it.</p>
+                <p class="empty">Select a config file from the browser to view and edit it.</p>
                 <p class="files-scope-note">
-                  Only existing text configs inside <code>cfg/sourcemod/</code> and <code>addons/sourcemod/configs/</code> can be modified.
+                  Only <code>cfg/server.cfg</code> and existing text configs inside <code>cfg/sourcemod/</code> and <code>addons/sourcemod/configs/</code> can be modified.
                   Edits are persisted by the panel supervisor and re-applied automatically on server restarts.
                 </p>
               </div>
