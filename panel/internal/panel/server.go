@@ -387,14 +387,8 @@ func (s *supervisor) start() error {
 	out := &console{logs: &s.logs, stats: s.stats, supervisor: s, child: child, line: make([]byte, 0, lineLimit)}
 	child.addSecret(s.rconPassword)
 	child.addSecret(cfg.Values["sv_password"])
-	for i, arg := range plan.Args {
-		lower := strings.ToLower(arg)
-		if (lower == "+sv_password" || lower == "+rcon_password") && i+1 < len(plan.Args) {
-			child.addSecret(plan.Args[i+1])
-		}
-		if j := strings.IndexByte(arg, '='); j >= 0 && (strings.EqualFold(arg[:j], "+sv_password") || strings.EqualFold(arg[:j], "+rcon_password")) {
-			child.addSecret(arg[j+1:])
-		}
+	for _, secret := range argvSecrets(plan.Args) {
+		child.addSecret(secret)
 	}
 	s.query = queryInfo{}
 	s.rconPlayers = nil

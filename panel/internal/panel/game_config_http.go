@@ -95,33 +95,26 @@ func (p *panel) gameConfigResponse(ctx context.Context, cfg gameConfigSnapshot) 
 	secrets := []string{p.game.rconPassword, cfg.Values["sv_password"]}
 	secrets = append(secrets, argvSecrets(plan.Args)...)
 	secrets = append(secrets, argvSecrets(rawRunning)...)
+	redact := func(args []string) []string {
+		out := redactGameArgs(args, secrets...)
+		if child != nil {
+			for i, value := range out {
+				out[i] = child.redactSecrets(value)
+			}
+		}
+		return out
+	}
 	launch := gameLaunchResponse{Binary: p.game.launch.binary, Overrides: []managedArgOverride{}}
 	if planErr == nil {
-		launch.NextArgv = redactGameArgs(plan.Args, secrets...)
+		launch.NextArgv = redact(plan.Args)
 		launch.RestartRequired = rawRunning != nil && !slices.Equal(plan.Args, rawRunning)
 		for _, o := range plan.Overrides {
-			o.Generated = redactGameArgs(o.Generated, secrets...)
-			o.Effective = redactGameArgs(o.Effective, secrets...)
+			o.Generated = redact(o.Generated)
+			o.Effective = redact(o.Effective)
 			launch.Overrides = append(launch.Overrides, o)
 		}
 	}
-	launch.RunningArgv = redactGameArgs(rawRunning, secrets...)
-	if child != nil {
-		for i, value := range launch.NextArgv {
-			launch.NextArgv[i] = child.redactSecrets(value)
-		}
-		for i, value := range launch.RunningArgv {
-			launch.RunningArgv[i] = child.redactSecrets(value)
-		}
-		for i := range launch.Overrides {
-			for j, value := range launch.Overrides[i].Generated {
-				launch.Overrides[i].Generated[j] = child.redactSecrets(value)
-			}
-			for j, value := range launch.Overrides[i].Effective {
-				launch.Overrides[i].Effective[j] = child.redactSecrets(value)
-			}
-		}
-	}
+	launch.RunningArgv = redact(rawRunning)
 	return gameConfigResponse{gameConfigSnapshot: cfg, Live: live, Bridge: bridge, Error: message, PasswordApplied: passwordApplied, Launch: launch}, nil
 }
 func (p *panel) gameConfigGet(w http.ResponseWriter, r *http.Request) {
