@@ -59,6 +59,85 @@ type statEvent struct {
 	run            *mapRun
 }
 
+// detailStatColumns are the per-category counters that players and
+// player_sessions share after their summary counters, in protocol order.
+var detailStatColumns = []string{
+	"smoker_kills", "boomer_kills", "hunter_kills", "spitter_kills",
+	"jockey_kills", "charger_kills", "tank_kills", "witch_kills",
+	"medkits", "pills", "adrenaline", "defibs",
+	"incaps", "deaths", "ff_damage",
+}
+
+// detailStatColumnList formats every detail column with format, where each %s
+// is the column name, and joins the results with sep.
+func detailStatColumnList(format, sep string) string {
+	parts := make([]string, len(detailStatColumns))
+	for i, col := range detailStatColumns {
+		parts[i] = strings.ReplaceAll(format, "%s", col)
+	}
+	return strings.Join(parts, sep)
+}
+
+// accumulateColumns returns "col = table.col + excluded.col" for each column
+// and every detail column, for use in an upsert.
+func accumulateColumns(table string, columns ...string) string {
+	parts := make([]string, 0, len(columns)+len(detailStatColumns))
+	for _, col := range append(columns, detailStatColumns...) {
+		parts = append(parts, fmt.Sprintf("%[2]s = %[1]s.%[2]s + excluded.%[2]s", table, col))
+	}
+	return strings.Join(parts, ",\n\t\t")
+}
+
+func sqlPlaceholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
+}
+
+var (
+	playerUpsertSQL = `INSERT INTO players
+		(steam_id, name, points, common_kills, special_kills, headshots, revives, campaigns, last_seen,
+		` + detailStatColumnList("%s", ", ") + `)
+		VALUES (` + sqlPlaceholders(9+len(detailStatColumns)) + `)
+		ON CONFLICT(steam_id) DO UPDATE SET
+		name = coalesce(nullif(excluded.name, ''), players.name),
+		last_seen = max(players.last_seen, excluded.last_seen),
+		` + accumulateColumns("players", "points", "common_kills", "special_kills", "headshots", "revives", "campaigns")
+
+	playerSessionUpsertSQL = `INSERT INTO player_sessions
+		(steam_id, map_id, map_name, started_at, ended_at, points, common_kills, special_kills, headshots, revives, finales, name,
+		` + detailStatColumnList("%s", ", ") + `, game_session_id)
+		VALUES (?, (SELECT map_id FROM game_sessions WHERE id = ?), ` + sqlPlaceholders(11+len(detailStatColumns)) + `)
+		ON CONFLICT(game_session_id, steam_id) DO UPDATE SET
+		ended_at = max(player_sessions.ended_at, excluded.ended_at),
+		name = coalesce(nullif(excluded.name, ''), player_sessions.name),
+		` + accumulateColumns("player_sessions", "points", "common_kills", "special_kills", "headshots", "revives", "finales")
+
+	// rankedPlayerColumns follows the column order scanRankedPlayers expects.
+	rankedPlayerColumns = `steam_id, name, points, common_kills, special_kills, headshots, revives, campaigns,
+		` + detailStatColumnList("%s", ", ")
+
+	sessionRankedPlayerColumns = `steam_id, COALESCE(NULLIF(name, ''), CAST(steam_id AS TEXT)),
+		points, common_kills, special_kills, headshots, revives, finales,
+		` + detailStatColumnList("%s", ", ")
+
+	summedSessionPlayerColumns = `ps.steam_id,
+		COALESCE(NULLIF(MAX(ps.name), ''), CAST(ps.steam_id AS TEXT)) AS name,
+		SUM(ps.points) AS points,
+		SUM(ps.common_kills) AS common_kills,
+		SUM(ps.special_kills) AS special_kills,
+		SUM(ps.headshots) AS headshots,
+		SUM(ps.revives) AS revives,
+		SUM(ps.finales) AS campaigns,
+		` + detailStatColumnList("SUM(ps.%s) AS %s", ",\n\t\t")
+)
+
+// detailStats returns the event's detail counters in detailStatColumns order.
+func (e statEvent) detailStats() []any {
+	return []any{
+		e.smoker, e.boomer, e.hunter, e.spitter, e.jockey, e.charger, e.tank, e.witch,
+		e.medkits, e.pills, e.adrenaline, e.defibs, e.incaps, e.deaths, e.ffDamage,
+	}
+}
+
 func decodeHexName(raw string) (string, bool) {
 	if raw == "-" {
 		return "", true
@@ -262,35 +341,35 @@ func openStats(path string) (*statsStore, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	var journal string
-	if err = db.QueryRow("PRAGMA journal_mode=WAL").Scan(&journal); err != nil || journal != "wal" {
+	if err := migrateStats(db); err != nil {
 		db.Close()
+		return nil, err
+	}
+	store := &statsStore{
+		db:    db,
+		queue: make(chan statEvent, queueSize),
+		done:  make(chan struct{}),
+	}
+	go store.writeLoop()
+	return store, nil
+}
+
+// migrateStats enables WAL, creates the schema and brings older databases up to date.
+func migrateStats(db *sql.DB) error {
+	var journal string
+	if err := db.QueryRow("PRAGMA journal_mode=WAL").Scan(&journal); err != nil || journal != "wal" {
 		if err == nil {
 			err = fmt.Errorf("unexpected journal mode %q", journal)
 		}
-		return nil, fmt.Errorf("enable SQLite WAL: %w", err)
+		return fmt.Errorf("enable SQLite WAL: %w", err)
 	}
-	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS players (
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS players (
 		steam_id INTEGER PRIMARY KEY, name TEXT NOT NULL,
 		points INTEGER NOT NULL, common_kills INTEGER NOT NULL,
 		special_kills INTEGER NOT NULL, headshots INTEGER NOT NULL,
 		revives INTEGER NOT NULL, campaigns INTEGER NOT NULL,
 		last_seen INTEGER NOT NULL DEFAULT 0,
-		smoker_kills INTEGER NOT NULL DEFAULT 0,
-		boomer_kills INTEGER NOT NULL DEFAULT 0,
-		hunter_kills INTEGER NOT NULL DEFAULT 0,
-		spitter_kills INTEGER NOT NULL DEFAULT 0,
-		jockey_kills INTEGER NOT NULL DEFAULT 0,
-		charger_kills INTEGER NOT NULL DEFAULT 0,
-		tank_kills INTEGER NOT NULL DEFAULT 0,
-		witch_kills INTEGER NOT NULL DEFAULT 0,
-		medkits INTEGER NOT NULL DEFAULT 0,
-		pills INTEGER NOT NULL DEFAULT 0,
-		adrenaline INTEGER NOT NULL DEFAULT 0,
-		defibs INTEGER NOT NULL DEFAULT 0,
-		incaps INTEGER NOT NULL DEFAULT 0,
-		deaths INTEGER NOT NULL DEFAULT 0,
-		ff_damage INTEGER NOT NULL DEFAULT 0
+		` + detailStatColumnList("%s INTEGER NOT NULL DEFAULT 0", ",\n\t\t") + `
 	);
 	CREATE INDEX IF NOT EXISTS players_rank ON players (points DESC, steam_id ASC);
 	CREATE TABLE IF NOT EXISTS sm_admins (
@@ -307,10 +386,8 @@ func openStats(path string) (*statsStore, error) {
 		path       TEXT PRIMARY KEY,
 		content    TEXT NOT NULL,
 		updated_at INTEGER NOT NULL
-	);`)
-	if err != nil {
-		db.Close()
-		return nil, err
+	);`); err != nil {
+		return err
 	}
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS campaigns (
 		id   INTEGER PRIMARY KEY,
@@ -336,21 +413,7 @@ func openStats(path string) (*statsStore, error) {
 		revives        INTEGER NOT NULL DEFAULT 0,
 		finales        INTEGER NOT NULL DEFAULT 0,
 		name           TEXT NOT NULL DEFAULT '',
-		smoker_kills   INTEGER NOT NULL DEFAULT 0,
-		boomer_kills   INTEGER NOT NULL DEFAULT 0,
-		hunter_kills   INTEGER NOT NULL DEFAULT 0,
-		spitter_kills  INTEGER NOT NULL DEFAULT 0,
-		jockey_kills   INTEGER NOT NULL DEFAULT 0,
-		charger_kills  INTEGER NOT NULL DEFAULT 0,
-		tank_kills     INTEGER NOT NULL DEFAULT 0,
-		witch_kills    INTEGER NOT NULL DEFAULT 0,
-		medkits        INTEGER NOT NULL DEFAULT 0,
-		pills          INTEGER NOT NULL DEFAULT 0,
-		adrenaline     INTEGER NOT NULL DEFAULT 0,
-		defibs         INTEGER NOT NULL DEFAULT 0,
-		incaps         INTEGER NOT NULL DEFAULT 0,
-		deaths         INTEGER NOT NULL DEFAULT 0,
-		ff_damage      INTEGER NOT NULL DEFAULT 0
+		` + detailStatColumnList("%s INTEGER NOT NULL DEFAULT 0", ",\n\t\t") + `
 	);
 	CREATE INDEX IF NOT EXISTS idx_sessions_steam ON player_sessions(steam_id, ended_at DESC);
 	CREATE INDEX IF NOT EXISTS idx_sessions_map ON player_sessions(map_id);
@@ -362,97 +425,53 @@ func openStats(path string) (*statsStore, error) {
 		ended_at INTEGER
 	);
 	CREATE INDEX IF NOT EXISTS idx_game_sessions_started ON game_sessions(started_at DESC, id DESC);`); err != nil {
-		db.Close()
-		return nil, err
+		return err
 	}
 	for _, c := range l4d2Campaigns {
 		if _, err := db.Exec(`INSERT OR IGNORE INTO campaigns (name) VALUES (?)`, c.name); err != nil {
-			db.Close()
-			return nil, err
+			return err
 		}
 		var campaignID int64
 		if err := db.QueryRow(`SELECT id FROM campaigns WHERE name = ?`, c.name).Scan(&campaignID); err != nil {
-			db.Close()
-			return nil, err
+			return err
 		}
 		for pos, m := range c.maps {
 			if _, err := db.Exec(`INSERT OR IGNORE INTO campaign_maps (campaign_id, map_name, position) VALUES (?, ?, ?)`, campaignID, m, pos+1); err != nil {
-				db.Close()
-				return nil, err
+				return err
 			}
 		}
 	}
-	hasLastSeen, err := tableHasColumn(db, "players", "last_seen")
-	if err != nil {
-		db.Close()
-		return nil, err
-	}
-	if !hasLastSeen {
-		if _, err := db.Exec(`ALTER TABLE players ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0`); err != nil {
-			db.Close()
-			return nil, err
+	addColumn := func(table, column, ddl string) error {
+		has, err := tableHasColumn(db, table, column)
+		if err != nil || has {
+			return err
 		}
+		_, err = db.Exec(ddl)
+		return err
 	}
-	newStatCols := []string{
-		"smoker_kills", "boomer_kills", "hunter_kills", "spitter_kills",
-		"jockey_kills", "charger_kills", "tank_kills", "witch_kills",
-		"medkits", "pills", "adrenaline", "defibs",
-		"incaps", "deaths", "ff_damage",
+	if err := addColumn("players", "last_seen", `ALTER TABLE players ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
 	}
 	for _, table := range []string{"players", "player_sessions"} {
-		hasCol, err := tableHasColumn(db, table, "smoker_kills")
-		if err != nil {
-			db.Close()
-			return nil, err
+		var b strings.Builder
+		for _, col := range detailStatColumns {
+			fmt.Fprintf(&b, "ALTER TABLE %s ADD COLUMN %s INTEGER NOT NULL DEFAULT 0;\n", table, col)
 		}
-		if !hasCol {
-			var b strings.Builder
-			for _, col := range newStatCols {
-				fmt.Fprintf(&b, "ALTER TABLE %s ADD COLUMN %s INTEGER NOT NULL DEFAULT 0;\n", table, col)
-			}
-			if _, err := db.Exec(b.String()); err != nil {
-				db.Close()
-				return nil, err
-			}
+		if err := addColumn(table, detailStatColumns[0], b.String()); err != nil {
+			return err
 		}
 	}
-	hasGameSession, err := tableHasColumn(db, "player_sessions", "game_session_id")
-	if err != nil {
-		db.Close()
-		return nil, err
+	if err := addColumn("player_sessions", "game_session_id", `ALTER TABLE player_sessions ADD COLUMN game_session_id INTEGER REFERENCES game_sessions(id)`); err != nil {
+		return err
 	}
-	if !hasGameSession {
-		if _, err := db.Exec(`ALTER TABLE player_sessions ADD COLUMN game_session_id INTEGER REFERENCES game_sessions(id)`); err != nil {
-			db.Close()
-			return nil, err
-		}
-	}
-	hasGameEndedAt, err := tableHasColumn(db, "game_sessions", "ended_at")
-	if err != nil {
-		db.Close()
-		return nil, err
-	}
-	if !hasGameEndedAt {
-		if _, err := db.Exec(`ALTER TABLE game_sessions ADD COLUMN ended_at INTEGER`); err != nil {
-			db.Close()
-			return nil, err
-		}
+	if err := addColumn("game_sessions", "ended_at", `ALTER TABLE game_sessions ADD COLUMN ended_at INTEGER`); err != nil {
+		return err
 	}
 	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_player_sessions_game_player ON player_sessions(game_session_id, steam_id)`); err != nil {
-		db.Close()
-		return nil, err
+		return err
 	}
-	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS players_history ON players (last_seen DESC, points DESC, steam_id ASC);`); err != nil {
-		db.Close()
-		return nil, err
-	}
-	store := &statsStore{
-		db:    db,
-		queue: make(chan statEvent, queueSize),
-		done:  make(chan struct{}),
-	}
-	go store.writeLoop()
-	return store, nil
+	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS players_history ON players (last_seen DESC, points DESC, steam_id ASC);`)
+	return err
 }
 
 func tableHasColumn(db *sql.DB, table, column string) (bool, error) {
@@ -595,35 +614,7 @@ func (s *statsStore) writeBatch(batch []statEvent) error {
 	}
 	defer tx.Rollback()
 	now := time.Now().Unix()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO players
-		(steam_id, name, points, common_kills, special_kills, headshots, revives, campaigns, last_seen,
-		smoker_kills, boomer_kills, hunter_kills, spitter_kills, jockey_kills, charger_kills, tank_kills, witch_kills,
-		medkits, pills, adrenaline, defibs, incaps, deaths, ff_damage)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(steam_id) DO UPDATE SET
-		name = coalesce(nullif(excluded.name, ''), players.name),
-		points = players.points + excluded.points,
-		common_kills = players.common_kills + excluded.common_kills,
-		special_kills = players.special_kills + excluded.special_kills,
-		headshots = players.headshots + excluded.headshots,
-		revives = players.revives + excluded.revives,
-		campaigns = players.campaigns + excluded.campaigns,
-		last_seen = max(players.last_seen, excluded.last_seen),
-		smoker_kills = players.smoker_kills + excluded.smoker_kills,
-		boomer_kills = players.boomer_kills + excluded.boomer_kills,
-		hunter_kills = players.hunter_kills + excluded.hunter_kills,
-		spitter_kills = players.spitter_kills + excluded.spitter_kills,
-		jockey_kills = players.jockey_kills + excluded.jockey_kills,
-		charger_kills = players.charger_kills + excluded.charger_kills,
-		tank_kills = players.tank_kills + excluded.tank_kills,
-		witch_kills = players.witch_kills + excluded.witch_kills,
-		medkits = players.medkits + excluded.medkits,
-		pills = players.pills + excluded.pills,
-		adrenaline = players.adrenaline + excluded.adrenaline,
-		defibs = players.defibs + excluded.defibs,
-		incaps = players.incaps + excluded.incaps,
-		deaths = players.deaths + excluded.deaths,
-		ff_damage = players.ff_damage + excluded.ff_damage`)
+	stmt, err := tx.PrepareContext(ctx, playerUpsertSQL)
 	if err != nil {
 		return err
 	}
@@ -649,11 +640,8 @@ func (s *statsStore) writeBatch(batch []statEvent) error {
 			continue
 		}
 		specialKills := event.smoker + event.boomer + event.hunter + event.spitter + event.jockey + event.charger + event.tank + event.witch
-		if _, err := stmt.ExecContext(ctx,
-			event.id, event.name, event.points, event.common, specialKills, event.headshot, event.revive, event.finale, now,
-			event.smoker, event.boomer, event.hunter, event.spitter, event.jockey, event.charger, event.tank, event.witch,
-			event.medkits, event.pills, event.adrenaline, event.defibs, event.incaps, event.deaths, event.ffDamage,
-		); err != nil {
+		args := append([]any{event.id, event.name, event.points, event.common, specialKills, event.headshot, event.revive, event.finale, now}, event.detailStats()...)
+		if _, err := stmt.ExecContext(ctx, args...); err != nil {
 			return err
 		}
 
@@ -681,43 +669,13 @@ func (s *statsStore) writeBatch(batch []statEvent) error {
 			pendingRuns[run] = gameID
 		}
 		if sessionStmt == nil {
-			sessionStmt, err = tx.PrepareContext(ctx, `INSERT INTO player_sessions
-				(steam_id, map_id, map_name, started_at, ended_at, points, common_kills, special_kills, headshots, revives, finales, name,
-				smoker_kills, boomer_kills, hunter_kills, spitter_kills, jockey_kills, charger_kills, tank_kills, witch_kills,
-				medkits, pills, adrenaline, defibs, incaps, deaths, ff_damage, game_session_id)
-				VALUES (?, (SELECT map_id FROM game_sessions WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT(game_session_id, steam_id) DO UPDATE SET
-				ended_at = max(player_sessions.ended_at, excluded.ended_at),
-				name = coalesce(nullif(excluded.name, ''), player_sessions.name),
-				points = player_sessions.points + excluded.points,
-				common_kills = player_sessions.common_kills + excluded.common_kills,
-				special_kills = player_sessions.special_kills + excluded.special_kills,
-				headshots = player_sessions.headshots + excluded.headshots,
-				revives = player_sessions.revives + excluded.revives,
-				finales = player_sessions.finales + excluded.finales,
-				smoker_kills = player_sessions.smoker_kills + excluded.smoker_kills,
-				boomer_kills = player_sessions.boomer_kills + excluded.boomer_kills,
-				hunter_kills = player_sessions.hunter_kills + excluded.hunter_kills,
-				spitter_kills = player_sessions.spitter_kills + excluded.spitter_kills,
-				jockey_kills = player_sessions.jockey_kills + excluded.jockey_kills,
-				charger_kills = player_sessions.charger_kills + excluded.charger_kills,
-				tank_kills = player_sessions.tank_kills + excluded.tank_kills,
-				witch_kills = player_sessions.witch_kills + excluded.witch_kills,
-				medkits = player_sessions.medkits + excluded.medkits,
-				pills = player_sessions.pills + excluded.pills,
-				adrenaline = player_sessions.adrenaline + excluded.adrenaline,
-				defibs = player_sessions.defibs + excluded.defibs,
-				incaps = player_sessions.incaps + excluded.incaps,
-				deaths = player_sessions.deaths + excluded.deaths,
-				ff_damage = player_sessions.ff_damage + excluded.ff_damage`)
+			sessionStmt, err = tx.PrepareContext(ctx, playerSessionUpsertSQL)
 			if err != nil {
 				return err
 			}
 		}
-		if _, err := sessionStmt.ExecContext(ctx,
-			event.id, gameID, run.mapName, now, now, event.points, event.common, specialKills, event.headshot, event.revive, event.finale, event.name,
-			event.smoker, event.boomer, event.hunter, event.spitter, event.jockey, event.charger, event.tank, event.witch,
-			event.medkits, event.pills, event.adrenaline, event.defibs, event.incaps, event.deaths, event.ffDamage, gameID); err != nil {
+		args = append([]any{event.id, gameID, run.mapName, now, now, event.points, event.common, specialKills, event.headshot, event.revive, event.finale, event.name}, event.detailStats()...)
+		if _, err := sessionStmt.ExecContext(ctx, append(args, gameID)...); err != nil {
 			return err
 		}
 	}
@@ -783,10 +741,7 @@ func scanRankedPlayers(rows *sql.Rows) ([]rankedPlayer, error) {
 }
 
 func (s *statsStore) rankings(ctx context.Context) ([]rankedPlayer, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT steam_id, name, points, common_kills,
-		special_kills, headshots, revives, campaigns,
-		smoker_kills, boomer_kills, hunter_kills, spitter_kills, jockey_kills, charger_kills, tank_kills, witch_kills,
-		medkits, pills, adrenaline, defibs, incaps, deaths, ff_damage FROM players
+	rows, err := s.db.QueryContext(ctx, `SELECT `+rankedPlayerColumns+` FROM players
 		ORDER BY points DESC, steam_id ASC LIMIT 100`)
 	if err != nil {
 		return nil, err
@@ -872,21 +827,7 @@ func (s *statsStore) serverTotals(ctx context.Context) (serverTotals, error) {
 			COALESCE(SUM(headshots), 0),
 			COALESCE(SUM(revives), 0),
 			COALESCE(SUM(campaigns), 0),
-			COALESCE(SUM(smoker_kills), 0),
-			COALESCE(SUM(boomer_kills), 0),
-			COALESCE(SUM(hunter_kills), 0),
-			COALESCE(SUM(spitter_kills), 0),
-			COALESCE(SUM(jockey_kills), 0),
-			COALESCE(SUM(charger_kills), 0),
-			COALESCE(SUM(tank_kills), 0),
-			COALESCE(SUM(witch_kills), 0),
-			COALESCE(SUM(medkits), 0),
-			COALESCE(SUM(pills), 0),
-			COALESCE(SUM(adrenaline), 0),
-			COALESCE(SUM(defibs), 0),
-			COALESCE(SUM(incaps), 0),
-			COALESCE(SUM(deaths), 0),
-			COALESCE(SUM(ff_damage), 0)
+			`+detailStatColumnList("COALESCE(SUM(%s), 0)", ",\n\t\t\t")+`
 		FROM players`,
 		now-86400,
 		now-7*86400,
@@ -975,74 +916,23 @@ func (s *statsStore) campaigns(ctx context.Context) ([]campaignInfo, error) {
 }
 
 func (s *statsStore) filteredRankings(ctx context.Context, campaignID int64, mapName string) ([]rankedPlayer, error) {
-	var query string
+	var filter string
 	var arg any
-	if mapName != "" {
-		query = `SELECT ps.steam_id,
-			COALESCE(NULLIF(MAX(ps.name), ''), CAST(ps.steam_id AS TEXT)) AS name,
-			SUM(ps.points) AS points,
-			SUM(ps.common_kills) AS common_kills,
-			SUM(ps.special_kills) AS special_kills,
-			SUM(ps.headshots) AS headshots,
-			SUM(ps.revives) AS revives,
-			SUM(ps.finales) AS campaigns,
-			SUM(ps.smoker_kills) AS smoker_kills,
-			SUM(ps.boomer_kills) AS boomer_kills,
-			SUM(ps.hunter_kills) AS hunter_kills,
-			SUM(ps.spitter_kills) AS spitter_kills,
-			SUM(ps.jockey_kills) AS jockey_kills,
-			SUM(ps.charger_kills) AS charger_kills,
-			SUM(ps.tank_kills) AS tank_kills,
-			SUM(ps.witch_kills) AS witch_kills,
-			SUM(ps.medkits) AS medkits,
-			SUM(ps.pills) AS pills,
-			SUM(ps.adrenaline) AS adrenaline,
-			SUM(ps.defibs) AS defibs,
-			SUM(ps.incaps) AS incaps,
-			SUM(ps.deaths) AS deaths,
-			SUM(ps.ff_damage) AS ff_damage
-			FROM player_sessions ps
-			WHERE ps.map_name = ?
-			GROUP BY ps.steam_id
-			ORDER BY points DESC, ps.steam_id ASC
-			LIMIT 100`
-		arg = mapName
-	} else if campaignID > 0 {
-		query = `SELECT ps.steam_id,
-			COALESCE(NULLIF(MAX(ps.name), ''), CAST(ps.steam_id AS TEXT)) AS name,
-			SUM(ps.points) AS points,
-			SUM(ps.common_kills) AS common_kills,
-			SUM(ps.special_kills) AS special_kills,
-			SUM(ps.headshots) AS headshots,
-			SUM(ps.revives) AS revives,
-			SUM(ps.finales) AS campaigns,
-			SUM(ps.smoker_kills) AS smoker_kills,
-			SUM(ps.boomer_kills) AS boomer_kills,
-			SUM(ps.hunter_kills) AS hunter_kills,
-			SUM(ps.spitter_kills) AS spitter_kills,
-			SUM(ps.jockey_kills) AS jockey_kills,
-			SUM(ps.charger_kills) AS charger_kills,
-			SUM(ps.tank_kills) AS tank_kills,
-			SUM(ps.witch_kills) AS witch_kills,
-			SUM(ps.medkits) AS medkits,
-			SUM(ps.pills) AS pills,
-			SUM(ps.adrenaline) AS adrenaline,
-			SUM(ps.defibs) AS defibs,
-			SUM(ps.incaps) AS incaps,
-			SUM(ps.deaths) AS deaths,
-			SUM(ps.ff_damage) AS ff_damage
-			FROM player_sessions ps
-			JOIN campaign_maps cm ON ps.map_id = cm.id
-			WHERE cm.campaign_id = ?
-			GROUP BY ps.steam_id
-			ORDER BY points DESC, ps.steam_id ASC
-			LIMIT 100`
-		arg = campaignID
-	} else {
+	switch {
+	case mapName != "":
+		filter, arg = `WHERE ps.map_name = ?`, mapName
+	case campaignID > 0:
+		filter, arg = `JOIN campaign_maps cm ON ps.map_id = cm.id
+		WHERE cm.campaign_id = ?`, campaignID
+	default:
 		return s.rankings(ctx)
 	}
-
-	rows, err := s.db.QueryContext(ctx, query, arg)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+summedSessionPlayerColumns+`
+		FROM player_sessions ps
+		`+filter+`
+		GROUP BY ps.steam_id
+		ORDER BY points DESC, ps.steam_id ASC
+		LIMIT 100`, arg)
 	if err != nil {
 		return nil, err
 	}

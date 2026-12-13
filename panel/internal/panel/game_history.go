@@ -53,10 +53,7 @@ func (s *statsStore) gameSessionDetails(ctx context.Context, id int64) (gameSess
 	}
 	activeID := s.activeGameID()
 	session.Active = activeID != 0 && session.ID == activeID && session.EndedAt == 0
-	rows, err := s.db.QueryContext(ctx, `SELECT steam_id, COALESCE(NULLIF(name, ''), CAST(steam_id AS TEXT)),
-		points, common_kills, special_kills, headshots, revives, finales,
-		smoker_kills, boomer_kills, hunter_kills, spitter_kills, jockey_kills, charger_kills, tank_kills, witch_kills,
-		medkits, pills, adrenaline, defibs, incaps, deaths, ff_damage
+	rows, err := s.db.QueryContext(ctx, `SELECT `+sessionRankedPlayerColumns+`
 		FROM player_sessions WHERE game_session_id = ? ORDER BY points DESC, steam_id ASC`, id)
 	if err != nil {
 		return gameSession{}, nil, err
