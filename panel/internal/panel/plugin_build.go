@@ -88,28 +88,13 @@ func openPluginRoot(modsDir string) (*os.Root, error) {
 	return os.OpenRoot(modsDir)
 }
 
+// atomicPluginWrite replaces name with data after checking that no part of
+// the path is a symlink or special file.
 func atomicPluginWrite(root *os.Root, name string, data []byte) error {
 	if err := checkPluginPath(root, name, true); err != nil {
 		return err
 	}
-	var random [16]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		return err
-	}
-	tmp := path.Join(path.Dir(name), ".panel-"+hex.EncodeToString(random[:]))
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
-	if err != nil {
-		return err
-	}
-	defer root.Remove(tmp)
-	_, err = f.Write(data)
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return root.Rename(tmp, name)
+	return replaceGameFile(root, name, 0644, bytes.NewReader(data))
 }
 
 func (p *panel) pluginWorkspaceEntries(root *os.Root) ([]pluginWorkspaceEntry, error) {
