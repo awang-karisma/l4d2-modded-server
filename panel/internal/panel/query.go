@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"l4d2panel/internal/steamid"
 )
 
 const (
@@ -143,7 +145,7 @@ func parseStatusPlayerLine(line string) (PlayerInfo, bool) {
 		}
 		return p, true
 	}
-	if s2, s64, ok := parseSteamIdentity(uniqueID); ok {
+	if s2, s64, ok := steamid.Parse(uniqueID); ok {
 		p.Steam2 = s2
 		p.SteamID = s64
 	}

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"l4d2panel/internal/steamid"
 )
 
 func syncModLinks(game, mods *os.Root, modsDir string, spec modSpec, logs *logRing) error {
@@ -158,7 +160,7 @@ const (
 
 func markAdminSeen(seen map[string]bool, id string) {
 	seen[id] = true
-	if s2, _, ok := parseSteamIdentity(id); ok {
+	if s2, _, ok := steamid.Parse(id); ok {
 		seen[s2] = true
 	}
 }
@@ -167,7 +169,7 @@ func isAdminSeen(seen map[string]bool, id string) bool {
 	if seen[id] {
 		return true
 	}
-	if s2, _, ok := parseSteamIdentity(id); ok && seen[s2] {
+	if s2, _, ok := steamid.Parse(id); ok && seen[s2] {
 		return true
 	}
 	return false
@@ -223,7 +225,7 @@ func syncAdmins(config, game *os.Root, configDir string, panelAdmins ...panelAdm
 		result.WriteString(line)
 	}
 	for _, adm := range panelAdmins {
-		s2, _, ok := parseSteamIdentity(adm.Steam2)
+		s2, _, ok := steamid.Parse(adm.Steam2)
 		flags, fOK := validAdminFlags(adm.Flags)
 		if !ok || !fOK || isAdminSeen(seen, s2) {
 			continue

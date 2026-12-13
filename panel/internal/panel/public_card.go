@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"l4d2panel/internal/steamid"
 )
 
 var playerCardPage = template.Must(template.New("player-card").Parse(`<!doctype html>
@@ -66,7 +68,7 @@ func (p *panel) publicCard(w http.ResponseWriter, r *http.Request, settings publ
 	} else {
 		return false
 	}
-	if _, ok := parseSteam64(steamID); !ok {
+	if _, ok := steamid.ParseSteam64(steamID); !ok {
 		http.NotFound(w, r)
 		return true
 	}

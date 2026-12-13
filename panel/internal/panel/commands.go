@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"l4d2panel/internal/steamid"
 )
 
 const (
@@ -188,7 +190,7 @@ func parsePlayerItem(fields []string) PlayerInfo {
 	}
 	var steamID, steam2 string
 	if len(fields) >= 10 && fields[9] != "-" {
-		if s2, s64, ok := parseSteamIdentity(fields[9]); ok {
+		if s2, s64, ok := steamid.Parse(fields[9]); ok {
 			steam2, steamID = s2, s64
 		}
 	}

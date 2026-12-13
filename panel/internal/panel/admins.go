@@ -4,16 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"l4d2panel/internal/steamid"
 )
 
 func isASCIIDigits(s string) bool {
@@ -28,10 +28,6 @@ func isASCIIDigits(s string) bool {
 	return true
 }
 
-func formatSteam2(accountID uint64) string {
-	return fmt.Sprintf("STEAM_1:%d:%d", accountID&1, accountID>>1)
-}
-
 func hasControlChar(s string) bool {
 	for _, r := range s {
 		if unicode.IsControl(r) {
@@ -39,67 +35,6 @@ func hasControlChar(s string) bool {
 		}
 	}
 	return false
-}
-
-func parseSteamIdentity(raw string) (steam2, steam64 string, ok bool) {
-	if hasControlChar(raw) {
-		return "", "", false
-	}
-	s := strings.Trim(raw, " ")
-	if s == "" {
-		return "", "", false
-	}
-	if len(s) == 17 && s[0] == '7' && isASCIIDigits(s) {
-		n, err := strconv.ParseUint(s, 10, 64)
-		if err != nil || n <= steam64Base || n > steam64Base+maxAccountID {
-			return "", "", false
-		}
-		accountID := n - steam64Base
-		return formatSteam2(accountID), strconv.FormatUint(n, 10), true
-	}
-	if rest, hasPrefix := strings.CutPrefix(s, "STEAM_0:"); hasPrefix {
-		return parseSteam2Parts(rest)
-	}
-	if rest, hasPrefix := strings.CutPrefix(s, "STEAM_1:"); hasPrefix {
-		return parseSteam2Parts(rest)
-	}
-	inner := s
-	if strings.HasPrefix(s, "[") {
-		if !strings.HasSuffix(s, "]") {
-			return "", "", false
-		}
-		inner = s[1 : len(s)-1]
-	} else if strings.HasSuffix(s, "]") {
-		return "", "", false
-	}
-	if acctStr, hasPrefix := strings.CutPrefix(inner, "U:1:"); hasPrefix && isASCIIDigits(acctStr) {
-		acct, err := strconv.ParseUint(acctStr, 10, 64)
-		if err != nil || acct == 0 || acct > maxAccountID {
-			return "", "", false
-		}
-		return formatSteam2(acct), strconv.FormatUint(steam64Base+acct, 10), true
-	}
-	return "", "", false
-}
-
-func parseSteam2Parts(rest string) (steam2, steam64 string, ok bool) {
-	yStr, zStr, hasColon := strings.Cut(rest, ":")
-	if !hasColon || (yStr != "0" && yStr != "1") || !isASCIIDigits(zStr) {
-		return "", "", false
-	}
-	z, err := strconv.ParseUint(zStr, 10, 64)
-	if err != nil {
-		return "", "", false
-	}
-	y := uint64(yStr[0] - '0')
-	if z > (maxAccountID-y)/2 {
-		return "", "", false
-	}
-	accountID := z*2 + y
-	if accountID == 0 {
-		return "", "", false
-	}
-	return formatSteam2(accountID), strconv.FormatUint(steam64Base+accountID, 10), true
 }
 
 func validAdminFlags(raw string) (string, bool) {
@@ -260,7 +195,7 @@ func parseAdminsFile(body string) []adminEntry {
 			Source:   "file",
 			Editable: false,
 		}
-		if s2, s64, ok := parseSteamIdentity(id); ok {
+		if s2, s64, ok := steamid.Parse(id); ok {
 			entry.Steam2 = s2
 			entry.SteamID = s64
 		}
@@ -438,7 +373,7 @@ func (p *panel) buildAdminsStatus(ctx context.Context) (adminsStatusResponse, er
 			Source:   "env",
 			Editable: false,
 		}
-		if s2, s64, ok := parseSteamIdentity(id); ok {
+		if s2, s64, ok := steamid.Parse(id); ok {
 			entry.Steam2 = s2
 			entry.SteamID = s64
 		}
@@ -517,7 +452,7 @@ func (p *panel) adminsMutate(w http.ResponseWriter, r *http.Request) {
 	var verb string
 	switch body.Action {
 	case "upsert":
-		steam2, steam64, ok := parseSteamIdentity(body.Identity)
+		steam2, steam64, ok := steamid.Parse(body.Identity)
 		if !ok {
 			writeError(w, http.StatusBadRequest, "invalid Steam identity")
 			return
@@ -560,7 +495,7 @@ func (p *panel) adminsMutate(w http.ResponseWriter, r *http.Request) {
 		}
 		verb = "Saved"
 	case "remove":
-		steam2, _, ok := parseSteamIdentity(body.Identity)
+		steam2, _, ok := steamid.Parse(body.Identity)
 		if !ok {
 			writeError(w, http.StatusBadRequest, "invalid Steam identity")
 			return

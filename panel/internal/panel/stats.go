@@ -18,14 +18,14 @@ import (
 	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
+
+	"l4d2panel/internal/steamid"
 )
 
 const (
 	statsPrefixV2 = "[L4D2STATS/2]"
 	queueSize     = 2048
 	batchSize     = 128
-	steam64Base   = 76561197960265728
-	maxAccountID  = 1<<32 - 1
 )
 
 type statEvent struct {
@@ -153,23 +153,12 @@ func decodeHexName(raw string) (string, bool) {
 	return string(decoded[:size]), true
 }
 
-func parseSteam64(id string) (uint64, bool) {
-	if len(id) != 17 || id[0] != '7' {
-		return 0, false
-	}
-	n, err := strconv.ParseUint(id, 10, 64)
-	if err != nil || n <= steam64Base || n > steam64Base+maxAccountID {
-		return 0, false
-	}
-	return n, true
-}
-
 func parseFlush(counter int, rest string) (statEvent, bool) {
 	id, rest, ok := strings.Cut(rest, " ")
 	if !ok {
 		return statEvent{}, false
 	}
-	steamID, ok := parseSteam64(id)
+	steamID, ok := steamid.ParseSteam64(id)
 	if !ok {
 		return statEvent{}, false
 	}
@@ -271,7 +260,7 @@ func parseStat(line string) (statEvent, bool) {
 		if !ok {
 			return statEvent{}, false
 		}
-		steamID, ok := parseSteam64(id)
+		steamID, ok := steamid.ParseSteam64(id)
 		if !ok {
 			return statEvent{}, false
 		}
@@ -771,7 +760,7 @@ func (s *statsStore) playerHistory(ctx context.Context) ([]historyPlayer, error)
 		if err := rows.Scan(&p.SteamID, &p.Name, &p.Points, &p.LastSeen); err != nil {
 			return nil, err
 		}
-		if s2, s64, ok := parseSteamIdentity(p.SteamID); ok {
+		if s2, s64, ok := steamid.Parse(p.SteamID); ok {
 			p.SteamID = s64
 			p.Steam2 = s2
 		}
