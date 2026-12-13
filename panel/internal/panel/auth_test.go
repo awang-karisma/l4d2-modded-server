@@ -278,29 +278,29 @@ type oidcProviderFixture struct {
 	key    *rsa.PrivateKey
 	altKey *rsa.PrivateKey
 
-	mu                   sync.Mutex
-	discoveryDown        bool
-	authMethods          []string
-	authMethodsOmitted   bool
-	expectedAuthStyle    string // "basic" or "post"
-	overrideRedirect     string
-	nextError            string
-	nextSubject          string
-	nextIssuer           string
-	nextAudience         any
-	nextAZP              *string
-	overrideNonce        string
-	useAltKey            bool
-	omitIDToken          bool
-	codes                map[string]oidcCodeRecord
-	tokenEndpointCalled  int
+	mu                  sync.Mutex
+	discoveryDown       bool
+	authMethods         []string
+	authMethodsOmitted  bool
+	expectedAuthStyle   string // "basic" or "post"
+	overrideRedirect    string
+	nextError           string
+	nextSubject         string
+	nextIssuer          string
+	nextAudience        any
+	nextAZP             *string
+	overrideNonce       string
+	useAltKey           bool
+	omitIDToken         bool
+	codes               map[string]oidcCodeRecord
+	tokenEndpointCalled int
 }
 
 type oidcCodeRecord struct {
-	nonce         string
-	challenge     string
-	redirectURI   string
-	used          bool
+	nonce       string
+	challenge   string
+	redirectURI string
+	used        bool
 }
 
 func newOIDCProviderFixture(t *testing.T, clientID, clientSecret string) *oidcProviderFixture {

@@ -390,15 +390,11 @@ html:has(#view-commands:not([hidden])) { scroll-padding-top: min(35vh, 15rem); }
 .public-motd code { font: .85rem/1.5 var(--data); overflow-wrap: anywhere; }
 .public-motd p { color: var(--muted); font-size: .86rem; line-height: 1.45; max-width: 68ch; }
 .public-settings .config-actions { align-items: center; }
-.launch-args-settings .config-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; box-sizing: border-box; }
-.launch-args-settings .config-actions .actions { justify-content: flex-end; grid-column: 2; }
 .public-settings .config-actions .feedback { margin: 0; }
 @media (max-width: 37rem) {
   .public-settings-fields { grid-template-columns: minmax(0, 1fr); }
   .public-settings .config-actions { flex-direction: column; align-items: stretch; }
   .public-settings .config-actions .actions { justify-content: flex-start; }
-  .launch-args-settings .config-actions { grid-template-columns: minmax(0, 1fr); }
-  .launch-args-settings .config-actions .actions { justify-content: flex-end; grid-column: 1; }
 }
 .admins-section { margin-top: 2.5rem; }
 .admins-summary { display: flex; justify-content: space-between; align-items: start; gap: 1rem; border-top: 1px solid var(--edge); padding: 1rem 0; }
@@ -946,3 +942,19 @@ tbody td small { display: block; color: var(--muted); font: .69rem/1.4 var(--dat
   *, *::before, *::after { transition: none !important; animation: none !important; }
   .download-inline-progress progress:indeterminate { background: var(--amber); }
 }
+
+.setup-workspace { max-width: 70rem; margin: 2rem auto; padding: 0 1.25rem 3rem; }
+.game-settings { margin: 2rem 0; padding: 1.25rem 0; border-top: 1px solid var(--rule); }
+.game-settings-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; margin: 1rem 0 2rem; }
+.game-setting { display: grid; align-content: start; gap: .4rem; min-width: 0; }
+.game-setting-title { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .4rem; }
+.game-setting input, .game-setting textarea { width: 100%; min-width: 0; padding: .6rem; border: 1px solid var(--edge); background: var(--inset); color: var(--text); font: inherit; }
+.game-setting small { line-height: 1.45; }
+.game-arguments { margin: 1rem 0; padding: 1rem; border: 1px solid var(--rule); min-width: 0; }
+.game-argv { display: flex; flex-wrap: wrap; gap: .35rem; overflow-wrap: anywhere; }
+.game-argv code { padding: .2rem .35rem; background: var(--inset); }
+.game-review { display: grid; grid-template-columns: minmax(9rem, 1fr) minmax(0, 2fr); gap: .5rem 1rem; overflow-wrap: anywhere; }
+.game-review dd { margin: 0; }
+.game-confirm { display: flex; align-items: baseline; gap: .5rem; margin: 1rem 0; }
+.game-settings-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
+@media (max-width: 48rem) { .game-setting input, .game-setting textarea { font-size: 1rem; } .game-review { grid-template-columns: 1fr; gap: .15rem; } .game-review dd { margin-bottom: .75rem; } }

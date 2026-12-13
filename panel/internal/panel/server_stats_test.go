@@ -226,7 +226,7 @@ func TestServerStatsEndpoint(t *testing.T) {
 	defer store.close()
 	_, _ = store.db.Exec(`INSERT INTO players (steam_id, name, points, common_kills, special_kills, headshots, revives, campaigns, last_seen) VALUES (76561198000000001, 'Alice', 50, 0, 0, 0, 0, 0, ?)`, time.Now().Unix())
 	t.Setenv("GAMEMODE", "coop")
-	_ = saveConfig(store.db, map[string]string{"z_difficulty": "Hard", "sv_gametypes": "coop"})
+	setGameOverrides(t, store.db, map[string]string{"z_difficulty": "Hard", "sv_gametypes": "coop"})
 
 	pr, pw, err := os.Pipe()
 	if err != nil {

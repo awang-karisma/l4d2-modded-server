@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"context"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -29,8 +30,13 @@ func (p *panel) loadPublicSettings() (publicSettings, error) {
 	if p.stats == nil {
 		return settings, nil
 	}
+	return loadPublicSettingsFrom(context.Background(), p.stats.db)
+}
+
+func loadPublicSettingsFrom(ctx context.Context, db configRowQuerier) (publicSettings, error) {
+	settings := publicSettings{Scheme: "http"}
 	var data string
-	err := p.stats.db.QueryRow(`SELECT settings FROM public_settings WHERE id=1`).Scan(&data)
+	err := db.QueryRowContext(ctx, `SELECT settings FROM public_settings WHERE id=1`).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return settings, nil
 	}
@@ -142,20 +148,13 @@ func (s publicSettings) motdURL() string {
 }
 
 // A dedicated file leaves the operator's motd.txt untouched. Selection changes at restart.
-func (s *supervisor) publicMOTDArgs() ([]string, error) {
-	if s.stats == nil {
-		return nil, nil
-	}
-	p := panel{stats: s.stats}
-	settings, err := p.loadPublicSettings()
-	if err != nil || !settings.Enabled {
-		return nil, err
-	}
+
+func (s *supervisor) writePublicMOTD(settings publicSettings) error {
 	path := filepath.Join(s.launch.gameDir, "l4d2-panel-motd.txt")
 	if err := os.WriteFile(path, []byte(settings.motdURL()+"\n"), 0644); err != nil {
-		return nil, fmt.Errorf("write public MOTD: %w", err)
+		return fmt.Errorf("write public MOTD: %w", err)
 	}
-	return []string{"+motdfile", "l4d2-panel-motd.txt"}, nil
+	return nil
 }
 
 //go:embed templates/leaderboard.html

@@ -4,6 +4,7 @@ go 1.25.0
 
 require (
 	github.com/coreos/go-oidc/v3 v3.17.0
+	github.com/mattn/go-shellwords v1.0.12
 	golang.org/x/image v0.43.0
 	golang.org/x/oauth2 v0.34.0
 	golang.org/x/sys v0.36.0

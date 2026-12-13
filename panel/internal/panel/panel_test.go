@@ -94,6 +94,7 @@ func TestProcessStatsAndMap(t *testing.T) {
 `), 0700)
 	launch := launchConfig{serverDir: dir, gameDir: filepath.Join(dir, "left4dead2"), modsDir: filepath.Join(dir, "mods"), configDir: filepath.Join(dir, "config"), binary: command}
 	game := &supervisor{launch: launch, stats: stats, state: "stopped"}
+	completeGameSetup(t, stats.db)
 	if err := game.start(); err != nil {
 		t.Fatal(err)
 	}
@@ -405,7 +406,13 @@ while IFS= read -r line; do
 done
 `), 0700)
 	launch := launchConfig{serverDir: dir, gameDir: filepath.Join(dir, "left4dead2"), modsDir: filepath.Join(dir, "mods"), configDir: filepath.Join(dir, "config"), binary: command}
-	game := newSupervisor(launch, nil)
+	stats, err := openStats(filepath.Join(dir, "rankings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stats.close() })
+	completeGameSetup(t, stats.db)
+	game := newSupervisor(launch, stats)
 	game.rconPassword = "fixture-rcon-pass"
 	if err := game.start(); err != nil {
 		t.Fatal(err)
@@ -1214,7 +1221,13 @@ done
 `
 	file(t, command, []byte(script), 0700)
 	launch := launchConfig{serverDir: dir, gameDir: filepath.Join(dir, "left4dead2"), modsDir: filepath.Join(dir, "mods"), configDir: filepath.Join(dir, "config"), binary: command}
-	game := newSupervisor(launch, nil)
+	stats, err := openStats(filepath.Join(dir, "rankings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stats.close() })
+	completeGameSetup(t, stats.db)
+	game := newSupervisor(launch, stats)
 	if err := game.start(); err != nil {
 		t.Fatal(err)
 	}

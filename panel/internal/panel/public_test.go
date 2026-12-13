@@ -125,8 +125,12 @@ func TestPublicGameHistory(t *testing.T) {
 	request := func(host, path, method string, body []byte, auth bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "http://"+host+path, bytes.NewReader(body))
 		r.RemoteAddr = "127.0.0.1:1234"
-		if body != nil { r.Header.Set("Content-Type", "application/json") }
-		if auth { r.SetBasicAuth("admin", "secret") }
+		if body != nil {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		if auth {
+			r.SetBasicAuth("admin", "secret")
+		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		return w
@@ -137,53 +141,93 @@ func TestPublicGameHistory(t *testing.T) {
 		t.Fatalf("settings: %d %s", w.Code, w.Body.String())
 	}
 	for _, host := range []string{"scores.example", "motd.example"} {
-		if w := request(host, "/", http.MethodGet, nil, false); !strings.Contains(w.Body.String(), `href="/history"`) { t.Fatalf("leaderboard link missing on %s", host) }
-		if w := request(host, "/history", http.MethodGet, nil, false); w.Code != 200 || !strings.Contains(w.Body.String(), "No games recorded yet.") { t.Fatalf("empty history: %d %s", w.Code, w.Body.String()) }
-		if w := request(host, "/history?page=0", http.MethodGet, nil, false); w.Code != http.StatusBadRequest { t.Fatalf("invalid page: %d", w.Code) }
-		if w := request(host, "/history?page=999999", http.MethodGet, nil, false); w.Code != http.StatusNotFound { t.Fatalf("out-of-range page: %d", w.Code) }
+		if w := request(host, "/", http.MethodGet, nil, false); !strings.Contains(w.Body.String(), `href="/history"`) {
+			t.Fatalf("leaderboard link missing on %s", host)
+		}
+		if w := request(host, "/history", http.MethodGet, nil, false); w.Code != 200 || !strings.Contains(w.Body.String(), "No games recorded yet.") {
+			t.Fatalf("empty history: %d %s", w.Code, w.Body.String())
+		}
+		if w := request(host, "/history?page=0", http.MethodGet, nil, false); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid page: %d", w.Code)
+		}
+		if w := request(host, "/history?page=999999", http.MethodGet, nil, false); w.Code != http.StatusNotFound {
+			t.Fatalf("out-of-range page: %d", w.Code)
+		}
 	}
 	for id := 1; id <= historyPageSize+1; id++ {
 		var endedAt any
 		if id == 1 {
 			endedAt = 1700000001 + 125 // 2m 5s exact
 		}
-		if _, err := stats.db.Exec(`INSERT INTO game_sessions(id, map_name, started_at, ended_at) VALUES (?, 'test_map', ?, ?)`, id, 1700000000+id, endedAt); err != nil { t.Fatal(err) }
+		if _, err := stats.db.Exec(`INSERT INTO game_sessions(id, map_name, started_at, ended_at) VALUES (?, 'test_map', ?, ?)`, id, 1700000000+id, endedAt); err != nil {
+			t.Fatal(err)
+		}
 		psEnded := 1700000000 + id
 		if id == 2 {
 			psEnded += 90 // ~1m 30s inferred from player activity
 		}
-		if _, err := stats.db.Exec(`INSERT INTO player_sessions(game_session_id, steam_id, name, map_name, started_at, ended_at, points, common_kills, special_kills, headshots, revives, finales, smoker_kills, boomer_kills, hunter_kills, spitter_kills, jockey_kills, charger_kills, tank_kills, witch_kills, medkits, pills, adrenaline, defibs, incaps, deaths, ff_damage) VALUES (?, ?, '<Player>', 'test_map', 1700000000, ?, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31)`, id, id, psEnded); err != nil { t.Fatal(err) }
+		if _, err := stats.db.Exec(`INSERT INTO player_sessions(game_session_id, steam_id, name, map_name, started_at, ended_at, points, common_kills, special_kills, headshots, revives, finales, smoker_kills, boomer_kills, hunter_kills, spitter_kills, jockey_kills, charger_kills, tank_kills, witch_kills, medkits, pills, adrenaline, defibs, incaps, deaths, ff_damage) VALUES (?, ?, '<Player>', 'test_map', 1700000000, ?, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31)`, id, id, psEnded); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := stats.db.Exec(`INSERT INTO player_sessions(game_session_id, steam_id, name, map_name, started_at, ended_at) VALUES (1, 999, 'Second player', 'test_map', 1700000000, 1700000001)`); err != nil { t.Fatal(err) }
+	if _, err := stats.db.Exec(`INSERT INTO player_sessions(game_session_id, steam_id, name, map_name, started_at, ended_at) VALUES (1, 999, 'Second player', 'test_map', 1700000000, 1700000001)`); err != nil {
+		t.Fatal(err)
+	}
 	for _, host := range []string{"scores.example", "motd.example"} {
 		for _, path := range []string{"/", "/history", "/history?page=2", "/history/1?page=2"} {
-			if w := request(host, path, http.MethodGet, nil, false); w.Code != 200 { t.Fatalf("%s %s: %d %s", host, path, w.Code, w.Body.String()) }
-			if w := request(host, path, http.MethodHead, nil, false); w.Code != 200 || w.Body.Len() != 0 { t.Fatalf("HEAD %s %s: %d %q", host, path, w.Code, w.Body.String()) }
-			if w := request(host, path, http.MethodPost, nil, false); w.Code != http.StatusMethodNotAllowed { t.Fatalf("POST %s %s: %d", host, path, w.Code) }
+			if w := request(host, path, http.MethodGet, nil, false); w.Code != 200 {
+				t.Fatalf("%s %s: %d %s", host, path, w.Code, w.Body.String())
+			}
+			if w := request(host, path, http.MethodHead, nil, false); w.Code != 200 || w.Body.Len() != 0 {
+				t.Fatalf("HEAD %s %s: %d %q", host, path, w.Code, w.Body.String())
+			}
+			if w := request(host, path, http.MethodPost, nil, false); w.Code != http.StatusMethodNotAllowed {
+				t.Fatalf("POST %s %s: %d", host, path, w.Code)
+			}
 		}
 		first := request(host, "/history", http.MethodGet, nil, false).Body.String()
-		if !strings.Contains(first, fmt.Sprintf(`href="/history/%d"`, historyPageSize+1)) || strings.Contains(first, `href="/history/1"`) || !strings.Contains(first, `href="/history?page=2"`) || !strings.Contains(first, "1 player</p>") { t.Fatalf("first page: %s", first) }
-		if !strings.Contains(first, fmt.Sprintf("Game #%d", historyPageSize+1)) || !strings.Contains(first, fmt.Sprintf("Game #%d", historyPageSize)) { t.Fatalf("game identifiers missing: %s", first) }
-		second := request(host, "/history?page=2", http.MethodGet, nil, false).Body.String()
-		if !strings.Contains(second, `href="/history/1?page=2"`) || !strings.Contains(second, `href="/history"`) || strings.Contains(second, `>Next</a>`) { t.Fatalf("second page: %s", second) }
-		detail := request(host, "/history/1?page=2", http.MethodGet, nil, false).Body.String()
-		if !strings.Contains(detail, "Game #1") { t.Fatalf("detail game identifier missing: %s", detail) }
-		for _, want := range []string{"&lt;Player&gt;", "Second player", "2 players", "UTC", `href="/history?page=2"`, "Points: 11", "Common: 12", "Special total: 13", "Headshots: 14", "Revives: 15", "Finales: 16", "Smoker: 17", "Boomer: 18", "Hunter: 19", "Spitter: 20", "Jockey: 21", "Charger: 22", "Tank: 23", "Witch: 24", "Medkits: 25", "Pills: 26", "Adrenaline: 27", "Defibrillators: 28", "Incapacitations: 29", "Deaths: 30", "Friendly fire damage: 31"} {
-			if !strings.Contains(detail, want) { t.Errorf("%s detail missing %q", host, want) }
+		if !strings.Contains(first, fmt.Sprintf(`href="/history/%d"`, historyPageSize+1)) || strings.Contains(first, `href="/history/1"`) || !strings.Contains(first, `href="/history?page=2"`) || !strings.Contains(first, "1 player</p>") {
+			t.Fatalf("first page: %s", first)
 		}
-		if !strings.Contains(detail, "2m 5s") || strings.Contains(detail, "last activity") { t.Errorf("%s detail exact duration missing/misformatted: %s", host, detail) }
+		if !strings.Contains(first, fmt.Sprintf("Game #%d", historyPageSize+1)) || !strings.Contains(first, fmt.Sprintf("Game #%d", historyPageSize)) {
+			t.Fatalf("game identifiers missing: %s", first)
+		}
+		second := request(host, "/history?page=2", http.MethodGet, nil, false).Body.String()
+		if !strings.Contains(second, `href="/history/1?page=2"`) || !strings.Contains(second, `href="/history"`) || strings.Contains(second, `>Next</a>`) {
+			t.Fatalf("second page: %s", second)
+		}
+		detail := request(host, "/history/1?page=2", http.MethodGet, nil, false).Body.String()
+		if !strings.Contains(detail, "Game #1") {
+			t.Fatalf("detail game identifier missing: %s", detail)
+		}
+		for _, want := range []string{"&lt;Player&gt;", "Second player", "2 players", "UTC", `href="/history?page=2"`, "Points: 11", "Common: 12", "Special total: 13", "Headshots: 14", "Revives: 15", "Finales: 16", "Smoker: 17", "Boomer: 18", "Hunter: 19", "Spitter: 20", "Jockey: 21", "Charger: 22", "Tank: 23", "Witch: 24", "Medkits: 25", "Pills: 26", "Adrenaline: 27", "Defibrillators: 28", "Incapacitations: 29", "Deaths: 30", "Friendly fire damage: 31"} {
+			if !strings.Contains(detail, want) {
+				t.Errorf("%s detail missing %q", host, want)
+			}
+		}
+		if !strings.Contains(detail, "2m 5s") || strings.Contains(detail, "last activity") {
+			t.Errorf("%s detail exact duration missing/misformatted: %s", host, detail)
+		}
 		if !strings.Contains(second, "2m 5s") || !strings.Contains(first, "~1m 30s (last activity)") || !strings.Contains(first, "Duration unknown") {
 			t.Errorf("%s duration states missing: page1=%s page2=%s", host, first, second)
 		}
 		inferredDetail := request(host, "/history/2?page=2", http.MethodGet, nil, false).Body.String()
-		if !strings.Contains(inferredDetail, "~1m 30s (last activity)") { t.Errorf("%s inferred detail missing: %s", host, inferredDetail) }
+		if !strings.Contains(inferredDetail, "~1m 30s (last activity)") {
+			t.Errorf("%s inferred detail missing: %s", host, inferredDetail)
+		}
 		unknownDetail := request(host, "/history/3?page=2", http.MethodGet, nil, false).Body.String()
-		if !strings.Contains(unknownDetail, "Duration unknown") { t.Errorf("%s unknown detail missing: %s", host, unknownDetail) }
+		if !strings.Contains(unknownDetail, "Duration unknown") {
+			t.Errorf("%s unknown detail missing: %s", host, unknownDetail)
+		}
 		for _, path := range []string{"/history/999", "/history/1/extra", "/history/", "/api/status"} {
-			if w := request(host, path, http.MethodGet, nil, false); w.Code != http.StatusNotFound { t.Errorf("%s %s: %d", host, path, w.Code) }
+			if w := request(host, path, http.MethodGet, nil, false); w.Code != http.StatusNotFound {
+				t.Errorf("%s %s: %d", host, path, w.Code)
+			}
 		}
 	}
-	if w := request("panel.example", "/history", http.MethodGet, nil, false); w.Code != http.StatusUnauthorized { t.Fatalf("admin isolation: %d", w.Code) }
+	if w := request("panel.example", "/history", http.MethodGet, nil, false); w.Code != http.StatusUnauthorized {
+		t.Fatalf("admin isolation: %d", w.Code)
+	}
 }
 
 func TestPublicMOTDPreservesOriginal(t *testing.T) {
@@ -203,11 +247,22 @@ func TestPublicMOTDPreservesOriginal(t *testing.T) {
 		t.Fatal(err)
 	}
 	supervisor := &supervisor{stats: stats, launch: launchConfig{gameDir: dir}}
-	args, err := supervisor.publicMOTDArgs()
-	if err != nil || len(args) != 2 || args[0] != "+motdfile" {
-		t.Fatalf("args: %v %v", args, err)
+	cfg, err := resolveGameConfig(t.Context(), stats.db, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	generated, err := os.ReadFile(filepath.Join(dir, args[1]))
+	plan, err := buildGameArgs(supervisor.launch, cfg, settings.Enabled)
+	if err != nil || !plan.GeneratedMOTD {
+		t.Fatalf("plan: %v %v", plan, err)
+	}
+	generatedPath := filepath.Join(dir, "l4d2-panel-motd.txt")
+	if _, err := os.Stat(generatedPath); !os.IsNotExist(err) {
+		t.Fatalf("preview wrote MOTD: %v", err)
+	}
+	if err := supervisor.writePublicMOTD(settings); err != nil {
+		t.Fatal(err)
+	}
+	generated, err := os.ReadFile(generatedPath)
 	if err != nil || string(generated) != "https://scores.example:8443/\n" {
 		t.Fatalf("generated: %q %v", generated, err)
 	}
@@ -216,10 +271,10 @@ func TestPublicMOTDPreservesOriginal(t *testing.T) {
 	if _, err = stats.db.Exec(`UPDATE public_settings SET settings=? WHERE id=1`, string(data)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = supervisor.publicMOTDArgs(); err != nil {
+	if err = supervisor.writePublicMOTD(settings); err != nil {
 		t.Fatal(err)
 	}
-	generated, err = os.ReadFile(filepath.Join(dir, args[1]))
+	generated, err = os.ReadFile(generatedPath)
 	if err != nil || string(generated) != "http://motd.example:8080/\n" {
 		t.Fatalf("HTTP MOTD: %q %v", generated, err)
 	}

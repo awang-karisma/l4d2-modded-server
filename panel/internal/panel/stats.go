@@ -301,17 +301,14 @@ func openStats(path string) (*statsStore, error) {
 		updated_at INTEGER NOT NULL
 	);
 	CREATE TABLE IF NOT EXISTS public_settings (id INTEGER PRIMARY KEY CHECK(id=1), settings TEXT NOT NULL);
-	CREATE TABLE IF NOT EXISTS launch_settings (id INTEGER PRIMARY KEY CHECK(id=1), extra_args TEXT NOT NULL);
+	CREATE TABLE IF NOT EXISTS game_config_overrides (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+	CREATE TABLE IF NOT EXISTS game_setup (id INTEGER PRIMARY KEY CHECK(id=1));
 	CREATE TABLE IF NOT EXISTS plugin_configs (
 		path       TEXT PRIMARY KEY,
 		content    TEXT NOT NULL,
 		updated_at INTEGER NOT NULL
 	);`)
 	if err != nil {
-		db.Close()
-		return nil, err
-	}
-	if _, err := db.Exec(`INSERT OR IGNORE INTO launch_settings (id, extra_args) VALUES (1, ?)`, os.Getenv("EXTRA_ARGS")); err != nil {
 		db.Close()
 		return nil, err
 	}

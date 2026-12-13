@@ -167,6 +167,7 @@ done
 			t.Fatalf("map catalog %q, want %q", names, want)
 		}
 	}
+	request("setup", `{"values":{}}`, 200)
 	maps("bundled_map", "c1m1_hotel", "foreign_map")
 	request("server", `{"action":"start"}`, 204)
 	for deadline := time.Now().Add(2 * time.Second); !slices.Contains(s.logs.snapshot(), "fixture ready"); time.Sleep(2 * time.Millisecond) {
@@ -177,7 +178,7 @@ done
 	if cwd := strings.TrimSpace(get(launch.serverDir, "fixture-cwd")); cwd != launch.serverDir {
 		t.Fatalf("incorrect SRCDS cwd: %q", cwd)
 	}
-	wantArgs := []string{"-game", "left4dead2", "-strictportbind", "-ip", "127.0.0.1", "-port", "27017", "+clientport", "27007", "-maxplayers", "12", "-tickrate", "60", "+mp_gamemode", "realism", "+log", "on", "+map", "c1m1_hotel", "+sv_lan", "1", "+test", "$(touch", "fixture-shell-ran)", "+fixture_extra", "secret-token"}
+	wantArgs := []string{"-game", "left4dead2", "-strictportbind", "-ip", "127.0.0.1", "-port", "27017", "+clientport", "27007", "-maxplayers", "12", "-tickrate", "60", "+mp_gamemode", "realism", "+log", "on", "+map", "c1m1_hotel", "+sv_lan", "1", "+test", "$(touch\tfixture-shell-ran)", "+fixture_extra", "secret-token"}
 	if args := strings.Split(strings.TrimSuffix(get(launch.serverDir, "fixture-argv"), "\n"), "\n"); !slices.Equal(args, wantArgs) {
 		t.Fatalf("incorrect SRCDS argv: %q", args)
 	}
@@ -208,13 +209,9 @@ done
 		t.Fatal("start conflict modified live configuration")
 	}
 	first, _ := s.status()
-	update := httptest.NewRequest(http.MethodPut, "http://localhost/api/launch-args", strings.NewReader(`{"extra_args":"+new_arg changed"}`))
-	update.Header.Set("Content-Type", "application/json")
-	update.SetBasicAuth("admin", "secret")
-	updated := httptest.NewRecorder()
-	handler.ServeHTTP(updated, update)
-	if updated.Code != http.StatusOK || !p.pending {
-		t.Fatalf("save launch arguments: %d %s pending=%v", updated.Code, updated.Body.String(), p.pending)
+	updated := request("config", `{"values":{"extra_args":"+new_arg changed"}}`, 200)
+	if !strings.Contains(updated.Body.String(), `"restart_required":true`) {
+		t.Fatalf("launch change did not require restart: %s", updated.Body.String())
 	}
 	request("mods", `{"kind":"vpk","name":"campaign.vpk","enabled":false}`, 204)
 	request("mods", `{"kind":"smx","name":"play.smx","enabled":false}`, 204)

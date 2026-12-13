@@ -392,6 +392,7 @@ func TestPluginConfigReloadClassificationAndExecution(t *testing.T) {
 	}
 
 	// Start mock server and verify allowed vs disallowed reloads.
+	completeGameSetup(t, stats.db)
 	if err := sup.start(); err != nil {
 		t.Fatal(err)
 	}

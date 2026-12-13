@@ -151,24 +151,20 @@ func (p *panel) serverStats(w http.ResponseWriter, r *http.Request) {
 	bridge, _, live := p.bridgeStatus()
 	var values map[string]string
 	if p.stats != nil && p.stats.db != nil {
-		values, _ = configValues(p.stats.db)
+		if cfg, err := resolveGameConfig(r.Context(), p.stats.db, nil); err == nil {
+			values = cfg.Values
+		}
 	}
-	difficulty := live["z_difficulty"]
-	if difficulty == "" {
+	difficulty, reported := live["z_difficulty"]
+	if !reported {
 		difficulty = values["z_difficulty"]
 	}
-	if difficulty == "" {
-		difficulty = os.Getenv("Z_DIFFICULTY")
-	}
-	gameTypes := live["sv_gametypes"]
-	if gameTypes == "" {
+	gameTypes, reported := live["sv_gametypes"]
+	if !reported {
 		gameTypes = values["sv_gametypes"]
 	}
 	if gameTypes == "" {
-		gameTypes = os.Getenv("GAMEMODE")
-	}
-	if gameTypes == "" {
-		gameTypes = os.Getenv("SV_GAMETYPES")
+		gameTypes = values["gamemode"]
 	}
 
 	var mods serverModsSummary

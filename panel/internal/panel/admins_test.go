@@ -467,6 +467,7 @@ done
 	}
 
 	// Start server and verify live sync, online players, and sm_reloadadmins
+	completeGameSetup(t, stats.db)
 	if err := sup.start(); err != nil {
 		t.Fatal(err)
 	}

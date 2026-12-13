@@ -43,9 +43,6 @@ func Run() (result error) {
 		return fmt.Errorf("open rankings database: %w", err)
 	}
 	defer func() { result = errors.Join(result, stats.close()) }()
-	if err := initConfig(stats.db); err != nil {
-		return fmt.Errorf("initialize desired configuration: %w", err)
-	}
 	game := newSupervisor(launch, stats)
 	p := &panel{
 		game: game, stats: stats,
@@ -53,7 +50,11 @@ func Run() (result error) {
 		modsDir: launch.modsDir, operation: make(chan struct{}, 1),
 		ctx: ctx,
 	}
-	if ctx.Err() == nil && !strings.EqualFold(env("PANEL_AUTOSTART", "true"), "false") {
+	complete, err := gameSetupComplete(ctx, stats.db)
+	if err != nil {
+		return fmt.Errorf("check game setup: %w", err)
+	}
+	if complete && ctx.Err() == nil && !strings.EqualFold(env("PANEL_GAME_AUTOSTART", "true"), "false") {
 		if err := p.start(); err != nil {
 			log.Print(err)
 		}

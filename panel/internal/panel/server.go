@@ -2,6 +2,7 @@ package panel
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -58,7 +59,6 @@ type console struct {
 	line       []byte
 	supervisor *supervisor
 	child      *gameProcess
-	secrets    []string
 	truncated  bool
 }
 
@@ -103,8 +103,8 @@ func (c *console) flush() {
 			c.stats.offer(line)
 		}
 	} else if line != "" {
-		for _, secret := range c.secrets {
-			line = strings.ReplaceAll(line, secret, "[redacted]")
+		if c.child != nil {
+			line = c.child.redactSecrets(line)
 		}
 		if c.supervisor != nil {
 			line = c.supervisor.redact(line)
@@ -127,6 +127,26 @@ type gameProcess struct {
 	started   time.Time
 	bridge    *configBridge
 	commands  *commandsBridge
+	secretsMu sync.Mutex
+	secrets   []string
+}
+
+func (p *gameProcess) addSecret(secret string) {
+	if secret == "" {
+		return
+	}
+	p.secretsMu.Lock()
+	defer p.secretsMu.Unlock()
+	p.secrets = append(p.secrets, secret, hex.EncodeToString([]byte(secret)))
+}
+
+func (p *gameProcess) redactSecrets(text string) string {
+	p.secretsMu.Lock()
+	defer p.secretsMu.Unlock()
+	for _, secret := range p.secrets {
+		text = strings.ReplaceAll(text, secret, "[redacted]")
+	}
+	return text
 }
 
 type gameStatus struct {
@@ -248,10 +268,6 @@ func (s *supervisor) redact(text string) string {
 		text = strings.ReplaceAll(text, s.rconPassword, "[redacted]")
 		text = strings.ReplaceAll(text, hex.EncodeToString([]byte(s.rconPassword)), "[redacted]")
 	}
-	if secret := os.Getenv("SV_PASSWORD"); secret != "" {
-		text = strings.ReplaceAll(text, secret, "[redacted]")
-		text = strings.ReplaceAll(text, hex.EncodeToString([]byte(secret)), "[redacted]")
-	}
 	fields := strings.Fields(text)
 	if len(fields) >= 2 && (fields[0] == "rcon_password" || fields[0] == "sv_password") {
 		return fields[0] + " [redacted]"
@@ -280,7 +296,7 @@ func (s *supervisor) consoleCommand(command string) error {
 	if err := child.write(command); err != nil {
 		return err
 	}
-	s.logs.add("> " + s.redact(command))
+	s.logs.add("> " + child.redactSecrets(s.redact(command)))
 	return nil
 }
 
@@ -312,12 +328,37 @@ func (s *supervisor) start() error {
 	if s.child != nil {
 		return errRunning
 	}
+	if s.stats == nil {
+		return errors.New("game configuration unavailable")
+	}
+	ctx := context.Background()
+	complete, err := gameSetupComplete(ctx, s.stats.db)
+	if err != nil {
+		return errors.New("could not check game setup")
+	}
+	if !complete {
+		return errSetupRequired
+	}
+	cfg, err := resolveGameConfig(ctx, s.stats.db, nil)
+	if err != nil {
+		return errors.New("could not load game configuration")
+	}
+	if len(cfg.Issues) != 0 {
+		return errors.New("invalid game configuration")
+	}
+	settings, err := loadPublicSettingsFrom(ctx, s.stats.db)
+	if err != nil {
+		return errors.New("could not load public settings")
+	}
+	plan, err := buildGameArgs(s.launch, cfg, settings.Enabled)
+	if err != nil {
+		return errors.New("invalid game configuration")
+	}
 	s.initLogs()
 	s.initRCONPassword()
 	s.invalidateCommands()
 	var panelAdmins []panelAdmin
 	var pluginConfigs []pluginConfigOverride
-	extraArgs := os.Getenv("EXTRA_ARGS")
 	if s.stats != nil {
 		var err error
 		panelAdmins, err = listPanelAdmins(s.stats.db)
@@ -328,16 +369,14 @@ func (s *supervisor) start() error {
 		if err != nil {
 			return s.failStart(fmt.Errorf("load plugin configs: %w", err))
 		}
-		if err := s.stats.db.QueryRow(`SELECT extra_args FROM launch_settings WHERE id=1`).Scan(&extraArgs); err != nil {
-			return s.failStart(fmt.Errorf("load launch arguments: %w", err))
-		}
 	}
 	if err := s.launch.prepareWithState(&s.logs, panelAdmins, pluginConfigs); err != nil {
 		return s.failStart(fmt.Errorf("prepare game files: %w", err))
 	}
-	motdArgs, err := s.publicMOTDArgs()
-	if err != nil {
-		return s.failStart(err)
+	if plan.GeneratedMOTD {
+		if err := s.writePublicMOTD(settings); err != nil {
+			return s.failStart(err)
+		}
 	}
 	master, slave, masterFD, err := openConsolePTY()
 	if err != nil {
@@ -346,15 +385,20 @@ func (s *supervisor) start() error {
 	defer slave.Close()
 	child := &gameProcess{console: master, consoleFD: masterFD, done: make(chan struct{}), started: time.Now(), bridge: &configBridge{}, commands: newCommandsBridge()}
 	out := &console{logs: &s.logs, stats: s.stats, supervisor: s, child: child, line: make([]byte, 0, lineLimit)}
-	if s.rconPassword != "" {
-		out.secrets = append(out.secrets, s.rconPassword, hex.EncodeToString([]byte(s.rconPassword)))
-	}
-	if secret := os.Getenv("SV_PASSWORD"); secret != "" {
-		out.secrets = append(out.secrets, secret, hex.EncodeToString([]byte(secret)))
+	child.addSecret(s.rconPassword)
+	child.addSecret(cfg.Values["sv_password"])
+	for i, arg := range plan.Args {
+		lower := strings.ToLower(arg)
+		if (lower == "+sv_password" || lower == "+rcon_password") && i+1 < len(plan.Args) {
+			child.addSecret(plan.Args[i+1])
+		}
+		if j := strings.IndexByte(arg, '='); j >= 0 && (strings.EqualFold(arg[:j], "+sv_password") || strings.EqualFold(arg[:j], "+rcon_password")) {
+			child.addSecret(arg[j+1:])
+		}
 	}
 	s.query = queryInfo{}
 	s.rconPlayers = nil
-	cmd := exec.Command(s.launch.binary, append(s.launch.args(extraArgs), motdArgs...)...)
+	cmd := exec.Command(s.launch.binary, plan.Args...)
 	cmd.Dir = s.launch.serverDir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	for _, variable := range os.Environ() {

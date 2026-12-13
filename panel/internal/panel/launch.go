@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 type launchConfig struct {
@@ -44,27 +43,6 @@ func (c launchConfig) rconTarget() string {
 		host = "::1"
 	}
 	return net.JoinHostPort(host, c.port)
-}
-
-func (c launchConfig) args(extraArgs string) []string {
-	args := []string{
-		"-game", "left4dead2", "-strictportbind",
-		"-ip", c.bindIP, "-port", c.port,
-		"+clientport", env("CLIENT_PORT", "27005"),
-		"-maxplayers", env("MAXPLAYERS", "8"),
-	}
-	if mode := os.Getenv("TICKRATE"); mode != "" {
-		args = append(args, "-tickrate", mode)
-	}
-	if mode := os.Getenv("GAMEMODE"); mode != "" {
-		args = append(args, "+mp_gamemode", mode)
-	}
-	args = append(args, "+log", "on")
-	args = append(args, "+map", env("START_MAP", "c2m1_highway"))
-	if lan := os.Getenv("SV_LAN"); lan == "1" || strings.EqualFold(lan, "true") {
-		args = append(args, "+sv_lan", "1")
-	}
-	return append(args, strings.Fields(extraArgs)...)
 }
 
 func (c launchConfig) prepare(logs *logRing) error {

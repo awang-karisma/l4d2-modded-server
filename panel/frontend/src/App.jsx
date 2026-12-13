@@ -8,6 +8,7 @@ import Mods from './views/Mods';
 import Rankings from './views/Rankings';
 import Config from './views/Config';
 import Files from './views/Files';
+import Setup from './views/Setup';
 
 const views = ['server','console','commands','maps','mods','rankings','config','files'];
 function DownloadStatus(props) {
@@ -60,6 +61,20 @@ export default function App() {
   const [auth, setAuth] = createSignal(null);
   const [probeError, setProbeError] = createSignal(null);
   const [basicNotice, setBasicNotice] = createSignal(false);
+  const [setup, setSetup] = createSignal(null);
+  const [setupError, setSetupError] = createSignal('');
+  const [startNotice, setStartNotice] = createSignal('');
+  let setupVersion = 0;
+
+  async function loadSetup() {
+    const version = ++setupVersion;
+    setSetup(null); setSetupError('');
+    try { const result = await api('setup'); if (version === setupVersion) setSetup(result); }
+    catch (error) { if (version === setupVersion) { if (error?.status === 401) handleUnauthorized(); setSetupError(error.message || 'Could not check game setup.'); } }
+  }
+  async function setupAPI(...args) {
+    try { return await api(...args); } catch (error) { if (error?.status === 401) handleUnauthorized(); throw error; }
+  }
   let inflightProbe = null;
 
   const loginNotice = () => {
@@ -122,6 +137,11 @@ export default function App() {
   });
 
   createEffect(() => {
+    if (auth()?.authenticated) loadSetup();
+    else { setupVersion++; setSetup(null); }
+  });
+
+  createEffect(() => {
     const current = auth();
     if (!current) {
       document.title = probeError() ? 'Access check failed / Field Ledger' : 'Checking access / Field Ledger';
@@ -154,6 +174,11 @@ export default function App() {
       </main>
     </div>
   }>
-    <Dashboard mode={auth().mode} basicNotice={basicNotice()} onUnauthorized={handleUnauthorized} recheckAuth={recheckAuth} />
+    <Show when={setup()} fallback={<div class="frame"><main class="auth-gate"><Show when={setupError()} fallback={<p role="status">Checking game setup…</p>}><p role="alert">{setupError()}</p><button type="button" onClick={loadSetup}>Retry</button></Show></main></div>}>
+      <Show when={setup()?.complete} fallback={<Setup api={setupAPI} onConcurrentComplete={loadSetup} onComplete={result => { setStartNotice(result.start_error || ''); setSetup({ complete: true }); }} />}>
+        <Show when={startNotice()}><p class="connection notice" role="alert">Game setup was saved, but the server did not start: {startNotice()}</p></Show>
+        <Dashboard mode={auth().mode} basicNotice={basicNotice()} onUnauthorized={handleUnauthorized} recheckAuth={recheckAuth} />
+      </Show>
+    </Show>
   </Show>;
 }

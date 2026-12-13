@@ -22,9 +22,7 @@ func TestRCONPasswordProvisioning(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer stats.close()
-			if err := initConfig(stats.db); err != nil {
-				t.Fatal(err)
-			}
+			completeGameSetup(t, stats.db)
 			binary := filepath.Join(root, "srcds")
 			script := `#!/bin/sh
 	printf '%s\n' '[L4D2CFG/1] ready startup' '[L4D2CFG/1] ready runtime'
@@ -66,7 +64,7 @@ func TestRCONPasswordProvisioning(t *testing.T) {
 func TestConfigBridgeProcess(t *testing.T) {
 	root := t.TempDir()
 	dbpath := filepath.Join(root, "rankings.db")
-	t.Setenv("HOSTNAME", "initial host")
+	t.Setenv("L4D2_HOSTNAME", "initial host")
 	t.Setenv("RCON_PASSWORD", "rcon-private-fixture")
 	t.Setenv("SV_PASSWORD", "server-private-fixture")
 	stats, err := openStats(dbpath)
@@ -74,20 +72,9 @@ func TestConfigBridgeProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stats.close()
-	if err = initConfig(stats.db); err != nil {
-		t.Fatal(err)
-	}
-	if err = saveConfig(stats.db, map[string]string{"hostname": "saved host"}); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOSTNAME", "different environment")
-	if err = initConfig(stats.db); err != nil {
-		t.Fatal(err)
-	}
-	values, err := configValues(stats.db)
-	if err != nil || values["hostname"] != "saved host" {
-		t.Fatalf("seed overwrote persisted values: %v %v", values, err)
-	}
+	completeGameSetup(t, stats.db)
+	setGameOverrides(t, stats.db, map[string]string{"hostname": "saved host"})
+	t.Setenv("L4D2_HOSTNAME", "different environment")
 	binary := filepath.Join(root, "srcds")
 	script := `#!/bin/sh
 	for fd in 0 1 2; do
@@ -99,7 +86,10 @@ func TestConfigBridgeProcess(t *testing.T) {
 	 case "$cmd" in
 	 quit) exit 0 ;;
 	 fixture_set) eval "v_$nonce=$op" ;;
+	 fixture_emit) printf 'diagnostic %s %s %s %s\n' "$nonce" "$op" "$name" "$value" ;;
 	 sm_panel_config)
+	  printf '%s %s %s\n' "$op" "$name" "$value" >> wire
+	  if [ "$name" = hostname ] && [ "$value" = 72656a656374 ]; then printf '[L4D2CFG/1] %s %s denied -\n' "$nonce" "$name"; continue; fi
 	  if [ "$op" = set ]; then
 	   eval "v_$name=$value"
 	   case "$name" in rcon_password|sv_password) value=- ;; esac
@@ -119,7 +109,7 @@ func TestConfigBridgeProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.stop(false)
-	p := &panel{game: s, stats: stats}
+	p := &panel{game: s, stats: stats, operation: make(chan struct{}, 1), ctx: t.Context()}
 	handler := p.handler(newBasicAuth("secret"))
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -167,16 +157,63 @@ func TestConfigBridgeProcess(t *testing.T) {
 	if response.Values["hostname"] != "live host" || response.Live["hostname"] != "live host" {
 		t.Fatalf("unexpected pull: %s", w.Body.String())
 	}
-	values, err = configValues(stats.db)
-	if err != nil || values["hostname"] != "live host" {
-		t.Fatalf("pull not persisted: %v %v", values, err)
+	cfg, err := resolveGameConfig(t.Context(), stats.db, nil)
+	if err != nil || cfg.Values["hostname"] != "live host" {
+		t.Fatalf("pull not persisted: %v %v", cfg.Values, err)
 	}
+	waitFor := func(check func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(4 * time.Second)
+		for !check() {
+			if time.Now().After(deadline) {
+				t.Fatal("runtime update timed out")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	for _, test := range []struct{ body, wire string }{
+		{`{"values":{"hostname":"new host","sv_password":"new password"}}`, "set sv_password 6e65772070617373776f7264"},
+		{`{"values":{"sv_password":""}}`, "set sv_password -"},
+		{`{"values":{"sv_password":null}}`, "set sv_password 7365727665722d707269766174652d66697874757265"},
+	} {
+		w = request(http.MethodPost, "", test.body)
+		if w.Code != 200 {
+			t.Fatalf("save: %d %s", w.Code, w.Body.String())
+		}
+		waitFor(func() bool {
+			data, _ := os.ReadFile(filepath.Join(root, "wire"))
+			return strings.Contains(string(data), test.wire) && func() bool {
+				_, c := s.status()
+				c.bridge.mu.Lock()
+				defer c.bridge.mu.Unlock()
+				return !c.bridge.workerRunning && len(c.bridge.queued) == 0
+			}()
+		})
+	}
+	w = request(http.MethodPost, "", `{"values":{"hostname":"reject"}}`)
+	if w.Code != 200 {
+		t.Fatalf("save rejected desired value: %s", w.Body.String())
+	}
+	waitFor(func() bool {
+		_, c := s.status()
+		c.bridge.mu.Lock()
+		defer c.bridge.mu.Unlock()
+		return c.bridge.lastError != ""
+	})
+	w = request(http.MethodGet, "", "")
+	if !strings.Contains(w.Body.String(), `"hostname":"reject"`) || !strings.Contains(w.Body.String(), `"bridge":"error"`) {
+		t.Fatalf("missing rejected desired state: %s", w.Body.String())
+	}
+	if err := child.write("fixture_emit new password 6e65772070617373776f7264 7365727665722d707269766174652d66697874757265"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(func() bool { return strings.Contains(strings.Join(s.logs.snapshot(), "\n"), "diagnostic") })
 	for _, line := range s.logs.snapshot() {
-		if strings.Contains(line, "L4D2CFG") || strings.Contains(line, "private-fixture") || strings.Contains(line, "sm_panel_config") {
+		if strings.Contains(line, "L4D2CFG") || strings.Contains(line, "private-fixture") || strings.Contains(line, "new password") || strings.Contains(line, "6e65772070617373776f7264") || strings.Contains(line, "7365727665722d707269766174652d66697874757265") || strings.Contains(line, "sm_panel_config") {
 			t.Fatalf("bridge or secret leaked to logs: %s", line)
 		}
 	}
-	for _, secret := range []string{"rcon-private-fixture", "server-private-fixture", "rcon_password", "sv_password"} {
+	for _, secret := range []string{"rcon-private-fixture", "rcon_password"} {
 		if strings.Contains(w.Body.String(), secret) {
 			t.Fatal("secret leaked to API")
 		}
@@ -190,12 +227,8 @@ func TestConfigBridgeStartupApplyWaitsForMapLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stats.close()
-	if err := initConfig(stats.db); err != nil {
-		t.Fatal(err)
-	}
-	if err := saveConfig(stats.db, map[string]string{"hostname": "startup host"}); err != nil {
-		t.Fatal(err)
-	}
+	completeGameSetup(t, stats.db)
+	setGameOverrides(t, stats.db, map[string]string{"hostname": "startup host"})
 	binary := filepath.Join(root, "srcds")
 	script := `#!/bin/sh
 	for fd in 0 1 2; do [ -t "$fd" ] || exit 2; done
@@ -285,17 +318,7 @@ func TestConfigValuesIgnoreStartupOnlySettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stats.close()
-	if err = initConfig(stats.db); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = stats.db.Exec(`INSERT INTO desired_config(name,value) VALUES('sv_pure','1')`); err != nil {
-		t.Fatal(err)
-	}
-	values, err := configValues(stats.db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, exists := values["sv_pure"]; exists {
-		t.Fatalf("startup-only setting returned as managed configuration: %#v", values)
+	if _, err = resolveGameConfig(t.Context(), stats.db, map[string]*string{"sv_pure": nil}); err == nil {
+		t.Fatal("accepted startup-only setting")
 	}
 }

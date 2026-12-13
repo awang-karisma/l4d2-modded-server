@@ -4,3 +4,4 @@ mods/addons/*.vpk
 mods/sourcemod/plugins/*.smx
 panel/frontend/node_modules/
 panel/internal/panel/web/dist/
+/.tmp/

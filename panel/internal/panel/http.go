@@ -90,17 +90,9 @@ func (p *panel) handler(auth *panelAuth) http.Handler {
 	apiMux.HandleFunc("/api/mods", p.readWrite(p.mods, p.modAction))
 	apiMux.HandleFunc("/api/workshop", p.readWrite(p.workshopStatus, p.workshopStart))
 	apiMux.HandleFunc("/api/workshop/events", readOnly(p.workshopEvents))
-	apiMux.HandleFunc("/api/config", p.readWrite(p.configStatus, p.configSave))
-	apiMux.HandleFunc("/api/launch-args", func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodGet:
-			p.launchArgsGet(w, r)
-		case http.MethodPut:
-			p.mutationWithMethod(http.MethodPut, 4096, p.launchArgsSave)(w, r)
-		default:
-			methodError(w, "GET, PUT")
-		}
-	})
+	apiMux.HandleFunc("/api/config", p.readWriteLimit(32<<10, p.gameConfigGet, p.gameConfigSave))
+	apiMux.HandleFunc("/api/config/preview", p.mutationWithLimit(32<<10, p.gameConfigPreview))
+	apiMux.HandleFunc("/api/setup", p.readWriteLimit(32<<10, p.setupGet, p.setupSave))
 	apiMux.HandleFunc("/api/plugin-build/workspace", p.readWriteLimit(32<<20, p.pluginWorkspaceList, p.pluginWorkspaceUpload))
 	apiMux.HandleFunc("/api/plugin-build/file", readOnly(p.pluginWorkspaceFile))
 	apiMux.HandleFunc("/api/plugin-build/compile", p.mutation(p.pluginCompile))
@@ -120,8 +112,12 @@ func (p *panel) handler(auth *panelAuth) http.Handler {
 	apiMux.HandleFunc("/api/plugin-configs/file", p.readWriteLimit(1<<20, p.pluginConfigRead, p.pluginConfigSave))
 	apiMux.HandleFunc("/api/plugin-configs/reset", p.mutation(p.pluginConfigReset))
 	apiMux.HandleFunc("/api/plugin-configs/reload", p.mutation(p.pluginConfigReload))
-	apiMux.HandleFunc("/api", func(w http.ResponseWriter, _ *http.Request) { writeError(w, http.StatusNotFound, "API endpoint not found") })
-	apiMux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, http.StatusNotFound, "API endpoint not found") })
+	apiMux.HandleFunc("/api", func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "API endpoint not found")
+	})
+	apiMux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "API endpoint not found")
+	})
 	files := http.FileServerFS(assets)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -389,6 +385,17 @@ func (p *panel) serverAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer p.release()
+	if body.Action == "start" || body.Action == "restart" {
+		complete, checkErr := gameSetupComplete(r.Context(), p.stats.db)
+		if checkErr != nil {
+			writeError(w, http.StatusInternalServerError, "could not check game setup")
+			return
+		}
+		if !complete {
+			writeError(w, http.StatusConflict, errSetupRequired.Error())
+			return
+		}
+	}
 	var err error
 	switch body.Action {
 	case "start":
@@ -403,7 +410,7 @@ func (p *panel) serverAction(w http.ResponseWriter, r *http.Request) {
 			err = p.game.stop(false)
 		}
 	}
-	if errors.Is(err, errRunning) {
+	if errors.Is(err, errRunning) || errors.Is(err, errSetupRequired) {
 		writeError(w, http.StatusConflict, err.Error())
 	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

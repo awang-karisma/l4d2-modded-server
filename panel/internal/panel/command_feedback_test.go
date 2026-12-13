@@ -21,7 +21,8 @@ func feedbackFixture(t *testing.T) (*supervisor, *gameProcess, *console, *bufio.
 	t.Cleanup(func() { r.Close(); w.Close() })
 	child := &gameProcess{console: w, consoleFD: int(w.Fd()), done: make(chan struct{})}
 	s := &supervisor{child: child, state: "running", rconPassword: "secret"}
-	c := &console{logs: &s.logs, supervisor: s, child: child, secrets: []string{"secret"}}
+	child.addSecret("secret")
+	c := &console{logs: &s.logs, supervisor: s, child: child}
 	return s, child, c, bufio.NewReader(r)
 }
 
