@@ -428,39 +428,10 @@ func listPluginConfigs(gameDir, modsDir string, db *sql.DB) ([]pluginConfigEntry
 	return entries, nil
 }
 
-func readRegularRootFile(baseDir, relPath string) (content string, modTime int64, exists bool, err error) {
-	if baseDir == "" {
-		return "", 0, false, nil
-	}
-	root, err := optionalRoot(baseDir)
-	if err != nil || root == nil {
-		return "", 0, false, err
-	}
-	defer root.Close()
-	info, err := root.Lstat(filepath.FromSlash(relPath))
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", 0, false, nil
-	}
-	if err != nil {
-		return "", 0, false, err
-	}
-	if !info.Mode().IsRegular() {
-		return "", 0, false, errInvalidPluginConfigPath
-	}
-	if info.Size() > maxPluginConfigBytes {
-		return "", info.ModTime().Unix(), true, errPluginConfigTooLarge
-	}
-	raw, err := root.ReadFile(filepath.FromSlash(relPath))
-	if err != nil {
-		return "", 0, false, err
-	}
-	if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
-		return "", 0, true, errPluginConfigNotText
-	}
-	return string(raw), info.ModTime().Unix(), true, nil
-}
-
-func existsRegularRootFile(baseDir, relPath string) (bool, error) {
+// visitRegularRootFile reports whether relPath under baseDir exists and, if so,
+// calls use with it. A missing directory or file is not an error; a path that
+// exists but is not a regular file is errInvalidPluginConfigPath.
+func visitRegularRootFile(baseDir, relPath string, use func(root *os.Root, name string, info fs.FileInfo) error) (bool, error) {
 	if baseDir == "" {
 		return false, nil
 	}
@@ -469,7 +440,8 @@ func existsRegularRootFile(baseDir, relPath string) (bool, error) {
 		return false, err
 	}
 	defer root.Close()
-	info, err := root.Lstat(filepath.FromSlash(relPath))
+	name := filepath.FromSlash(relPath)
+	info, err := root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -479,7 +451,59 @@ func existsRegularRootFile(baseDir, relPath string) (bool, error) {
 	if !info.Mode().IsRegular() {
 		return false, errInvalidPluginConfigPath
 	}
-	return true, nil
+	if use == nil {
+		return true, nil
+	}
+	return true, use(root, name, info)
+}
+
+func existsRegularRootFile(baseDir, relPath string) (bool, error) {
+	return visitRegularRootFile(baseDir, relPath, nil)
+}
+
+func readRegularRootFile(baseDir, relPath string) (content string, modTime int64, exists bool, err error) {
+	exists, err = visitRegularRootFile(baseDir, relPath, func(root *os.Root, name string, info fs.FileInfo) error {
+		if info.Size() > maxPluginConfigBytes {
+			return errPluginConfigTooLarge
+		}
+		raw, err := root.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
+			return errPluginConfigNotText
+		}
+		content, modTime = string(raw), info.ModTime().Unix()
+		return nil
+	})
+	return content, modTime, exists, err
+}
+
+// validatePluginConfigText enforces the editor's size and text limits.
+func validatePluginConfigText(content string) error {
+	if len(content) > maxPluginConfigBytes {
+		return errPluginConfigTooLarge
+	}
+	if !utf8.ValidString(content) || strings.ContainsRune(content, 0) {
+		return errPluginConfigNotText
+	}
+	return nil
+}
+
+// completePluginConfigFile fills in the fields derived from the path, content
+// and installed plugins. The caller sets Path, Content, ModifiedAt, Source,
+// HasOverlay and HasGame.
+func completePluginConfigFile(gameDir, modsDir string, scope pluginConfigScope, rel string, file pluginConfigFile) (pluginConfigFile, error) {
+	enabledPlugins, err := listEnabledSMXPlugins(gameDir, modsDir)
+	if err != nil {
+		return pluginConfigFile{}, err
+	}
+	file.Name = path.Base(file.Path)
+	file.Dir = path.Dir(file.Path)
+	file.Scope = scope.id
+	file.Size = int64(len(file.Content))
+	file.CanReloadConfig, file.ConfigReloadHint, file.CanReloadPlugin, file.SuggestedPlugin = classifyPluginConfigReload(scope, rel, enabledPlugins)
+	return file, nil
 }
 
 func readPluginConfig(gameDir, modsDir string, db *sql.DB, rawPath string) (pluginConfigFile, error) {
@@ -509,11 +533,8 @@ func readPluginConfig(gameDir, modsDir string, db *sql.DB, rawPath string) (plug
 	var source string
 	switch {
 	case hasOverride:
-		if len(ov.Content) > maxPluginConfigBytes {
-			return pluginConfigFile{}, errPluginConfigTooLarge
-		}
-		if !utf8.ValidString(ov.Content) || strings.ContainsRune(ov.Content, 0) {
-			return pluginConfigFile{}, errPluginConfigNotText
+		if err := validatePluginConfigText(ov.Content); err != nil {
+			return pluginConfigFile{}, err
 		}
 		content = ov.Content
 		modifiedAt = ov.UpdatedAt
@@ -534,27 +555,14 @@ func readPluginConfig(gameDir, modsDir string, db *sql.DB, rawPath string) (plug
 		return pluginConfigFile{}, errUnknownPluginConfig
 	}
 
-	enabledPlugins, err := listEnabledSMXPlugins(gameDir, modsDir)
-	if err != nil {
-		return pluginConfigFile{}, err
-	}
-	canReloadCfg, cfgHint, canReloadPlg, suggested := classifyPluginConfigReload(scope, rel, enabledPlugins)
-	return pluginConfigFile{
-		Path:             canonical,
-		Name:             path.Base(canonical),
-		Dir:              path.Dir(canonical),
-		Scope:            scope.id,
-		Content:          content,
-		Size:             int64(len(content)),
-		ModifiedAt:       modifiedAt,
-		Source:           source,
-		HasOverlay:       hasOverlay,
-		HasGame:          hasGame,
-		CanReloadConfig:  canReloadCfg,
-		ConfigReloadHint: cfgHint,
-		CanReloadPlugin:  canReloadPlg,
-		SuggestedPlugin:  suggested,
-	}, nil
+	return completePluginConfigFile(gameDir, modsDir, scope, rel, pluginConfigFile{
+		Path:       canonical,
+		Content:    content,
+		ModifiedAt: modifiedAt,
+		Source:     source,
+		HasOverlay: hasOverlay,
+		HasGame:    hasGame,
+	})
 }
 
 func writePluginConfigToGameDir(gameDir string, scope pluginConfigScope, canonical, content string) (bool, error) {
@@ -584,11 +592,8 @@ func savePluginConfig(gameDir, modsDir string, db *sql.DB, rawPath, content stri
 	if !ok {
 		return pluginConfigFile{}, errInvalidPluginConfigPath
 	}
-	if len(content) > maxPluginConfigBytes {
-		return pluginConfigFile{}, errPluginConfigTooLarge
-	}
-	if !utf8.ValidString(content) || strings.ContainsRune(content, 0) {
-		return pluginConfigFile{}, errPluginConfigNotText
+	if err := validatePluginConfigText(content); err != nil {
+		return pluginConfigFile{}, err
 	}
 	modsRel := scope.modsSub + "/" + rel
 	gameRel := scope.gameSub + "/" + rel
@@ -625,27 +630,14 @@ func savePluginConfig(gameDir, modsDir string, db *sql.DB, rawPath, content stri
 	if db == nil {
 		source = "game"
 	}
-	enabledPlugins, err := listEnabledSMXPlugins(gameDir, modsDir)
-	if err != nil {
-		return pluginConfigFile{}, err
-	}
-	canReloadCfg, cfgHint, canReloadPlg, suggested := classifyPluginConfigReload(scope, rel, enabledPlugins)
-	return pluginConfigFile{
-		Path:             canonical,
-		Name:             path.Base(canonical),
-		Dir:              path.Dir(canonical),
-		Scope:            scope.id,
-		Content:          content,
-		Size:             int64(len(content)),
-		ModifiedAt:       now,
-		Source:           source,
-		HasOverlay:       hasOverlay,
-		HasGame:          hasGame,
-		CanReloadConfig:  canReloadCfg,
-		ConfigReloadHint: cfgHint,
-		CanReloadPlugin:  canReloadPlg,
-		SuggestedPlugin:  suggested,
-	}, nil
+	return completePluginConfigFile(gameDir, modsDir, scope, rel, pluginConfigFile{
+		Path:       canonical,
+		Content:    content,
+		ModifiedAt: now,
+		Source:     source,
+		HasOverlay: hasOverlay,
+		HasGame:    hasGame,
+	})
 }
 
 func resetPluginConfig(gameDir, modsDir string, db *sql.DB, rawPath string) (pluginConfigFile, error) {
@@ -674,27 +666,14 @@ func resetPluginConfig(gameDir, modsDir string, db *sql.DB, rawPath string) (plu
 	if err != nil {
 		return pluginConfigFile{}, err
 	}
-	enabledPlugins, err := listEnabledSMXPlugins(gameDir, modsDir)
-	if err != nil {
-		return pluginConfigFile{}, err
-	}
-	canReloadCfg, cfgHint, canReloadPlg, suggested := classifyPluginConfigReload(scope, rel, enabledPlugins)
-	return pluginConfigFile{
-		Path:             canonical,
-		Name:             path.Base(canonical),
-		Dir:              path.Dir(canonical),
-		Scope:            scope.id,
-		Content:          content,
-		Size:             int64(len(content)),
-		ModifiedAt:       modifiedAt,
-		Source:           "overlay",
-		HasOverlay:       true,
-		HasGame:          hasGame || wroteGame,
-		CanReloadConfig:  canReloadCfg,
-		ConfigReloadHint: cfgHint,
-		CanReloadPlugin:  canReloadPlg,
-		SuggestedPlugin:  suggested,
-	}, nil
+	return completePluginConfigFile(gameDir, modsDir, scope, rel, pluginConfigFile{
+		Path:       canonical,
+		Content:    content,
+		ModifiedAt: modifiedAt,
+		Source:     "overlay",
+		HasOverlay: true,
+		HasGame:    hasGame || wroteGame,
+	})
 }
 
 func syncPluginConfigs(game *os.Root, hasFramework bool, overrides []pluginConfigOverride) error {
@@ -706,7 +685,7 @@ func syncPluginConfigs(game *os.Root, hasFramework bool, overrides []pluginConfi
 		if scope.id == "addons/sourcemod/configs" && !hasFramework {
 			continue
 		}
-		if len(item.Content) > maxPluginConfigBytes || !utf8.ValidString(item.Content) || strings.ContainsRune(item.Content, 0) {
+		if validatePluginConfigText(item.Content) != nil {
 			return fmt.Errorf("invalid stored plugin config %s", canonical)
 		}
 		if err := replaceGameFile(game, filepath.FromSlash(canonical), 0644, strings.NewReader(item.Content)); err != nil {
