@@ -867,11 +867,8 @@ func (p *panel) pluginConfigReload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := p.game.consoleCommand(cmd); errors.Is(err, errNotRunning) || errors.Is(err, errCommandBusy) {
-		writeError(w, http.StatusConflict, err.Error())
-		return
-	} else if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := p.game.consoleCommand(cmd); err != nil {
+		writeCommandError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {

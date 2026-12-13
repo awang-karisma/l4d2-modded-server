@@ -179,51 +179,41 @@ func (p *panel) handler(auth *panelAuth) http.Handler {
 		}
 
 		isAPI := r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/")
+		mode, authenticated := "basic", true
 		if auth.oidc != nil {
-			if r.URL.Path == "/api/auth" {
-				if r.Method != http.MethodGet {
-					methodError(w, "GET")
-					return
-				}
-				_, authenticated := auth.oidc.lookupSession(r)
-				writeJSON(w, http.StatusOK, authStatusResponse{Mode: "oidc", Authenticated: authenticated})
-				return
-			}
+			// Static assets are public in OIDC mode; the app signs in through the API.
+			mode = "oidc"
 			if isAPI {
-				sess, ok := auth.oidc.lookupSession(r)
-				if !ok {
-					writeError(w, http.StatusUnauthorized, "sign in as admin")
-					return
+				var sess *oidcSession
+				sess, authenticated = auth.oidc.lookupSession(r)
+				if authenticated && r.URL.Path != "/api/auth" {
+					ctx, cleanup := auth.oidc.sessionContext(r.Context(), sess)
+					defer cleanup()
+					r = r.WithContext(ctx)
 				}
-				ctx, cleanup := auth.oidc.sessionContext(r.Context(), sess)
-				defer cleanup()
-				apiMux.ServeHTTP(w, r.WithContext(ctx))
+			}
+		} else {
+			user, supplied, ok := r.BasicAuth()
+			hash := sha256.Sum256([]byte(supplied))
+			if !ok || subtle.ConstantTimeCompare(hash[:], auth.basicDigest[:]) != 1 || user != "admin" {
+				w.Header().Set("WWW-Authenticate", `Basic realm="L4D2 panel", charset="UTF-8"`)
+				writeError(w, http.StatusUnauthorized, "sign in as admin")
 				return
 			}
-			if r.Method != http.MethodGet && r.Method != http.MethodHead {
-				methodError(w, "GET, HEAD")
-				return
-			}
-			files.ServeHTTP(w, r)
-			return
-		}
-
-		user, supplied, ok := r.BasicAuth()
-		hash := sha256.Sum256([]byte(supplied))
-		if !ok || subtle.ConstantTimeCompare(hash[:], auth.basicDigest[:]) != 1 || user != "admin" {
-			w.Header().Set("WWW-Authenticate", `Basic realm="L4D2 panel", charset="UTF-8"`)
-			writeError(w, http.StatusUnauthorized, "sign in as admin")
-			return
 		}
 		if r.URL.Path == "/api/auth" {
 			if r.Method != http.MethodGet {
 				methodError(w, "GET")
 				return
 			}
-			writeJSON(w, http.StatusOK, authStatusResponse{Mode: "basic", Authenticated: true})
+			writeJSON(w, http.StatusOK, authStatusResponse{Mode: mode, Authenticated: authenticated})
 			return
 		}
 		if isAPI {
+			if !authenticated {
+				writeError(w, http.StatusUnauthorized, "sign in as admin")
+				return
+			}
 			apiMux.ServeHTTP(w, r)
 			return
 		}
@@ -579,36 +569,19 @@ func (p *panel) eventsStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")
 
+	supported := func(err error) bool { return err == nil || errors.Is(err, http.ErrNotSupported) }
+	// writeRaw bounds each write without letting the server's absolute timeout expire while idle.
 	writeRaw := func(msg string) bool {
-		if err := controller.SetWriteDeadline(time.Now().Add(eventsWriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		if !supported(controller.SetWriteDeadline(time.Now().Add(eventsWriteTimeout))) {
 			return false
 		}
 		if _, err := io.WriteString(w, msg); err != nil {
 			return false
 		}
-		if err := controller.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			return false
-		}
-		if err := controller.SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			return false
-		}
-		return true
+		return supported(controller.Flush()) && supported(controller.SetWriteDeadline(time.Time{}))
 	}
-
 	writeEvent := func(name string, data []byte) bool {
-		if err := controller.SetWriteDeadline(time.Now().Add(eventsWriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			return false
-		}
-		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, data); err != nil {
-			return false
-		}
-		if err := controller.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			return false
-		}
-		if err := controller.SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			return false
-		}
-		return true
+		return writeRaw(fmt.Sprintf("event: %s\ndata: %s\n\n", name, data))
 	}
 
 	ch, unsubscribe := p.game.subscribe()
@@ -664,31 +637,15 @@ func (p *panel) consoleAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid console command")
 		return
 	}
-	if err := p.game.consoleCommand(body.Command); errors.Is(err, errNotRunning) || errors.Is(err, errCommandBusy) {
-		writeError(w, http.StatusConflict, err.Error())
-	} else if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := p.game.consoleCommand(body.Command); err != nil {
+		writeCommandError(w, err)
 	} else {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
 func (p *panel) commandsList(w http.ResponseWriter, r *http.Request) {
-	available, cmds, err := p.game.getCommands(false)
-	if err != nil {
-		available = false
-		cmds = []CommandInfo{}
-	}
-	if cmds == nil {
-		cmds = []CommandInfo{}
-	}
-	writeJSON(w, http.StatusOK, struct {
-		Available bool          `json:"available"`
-		Commands  []CommandInfo `json:"commands"`
-	}{
-		Available: available,
-		Commands:  cmds,
-	})
+	p.writeCommands(w, false)
 }
 
 func (p *panel) commandsRefresh(w http.ResponseWriter, r *http.Request) {
@@ -698,12 +655,15 @@ func (p *panel) commandsRefresh(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	available, cmds, err := p.game.getCommands(true)
+	p.writeCommands(w, true)
+}
+
+func (p *panel) writeCommands(w http.ResponseWriter, forceRefresh bool) {
+	available, cmds, err := p.game.getCommands(forceRefresh)
 	if err != nil {
 		available = false
-		cmds = []CommandInfo{}
 	}
-	if cmds == nil {
+	if err != nil || cmds == nil {
 		cmds = []CommandInfo{}
 	}
 	writeJSON(w, http.StatusOK, struct {
@@ -713,6 +673,18 @@ func (p *panel) commandsRefresh(w http.ResponseWriter, r *http.Request) {
 		Available: available,
 		Commands:  cmds,
 	})
+}
+
+// writeCommandError maps a failed console command to an HTTP response.
+func writeCommandError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errNotRunning), errors.Is(err, errCommandBusy):
+		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, errCommandEchoTimeout):
+		writeError(w, http.StatusGatewayTimeout, err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, err.Error())
+	}
 }
 
 func (p *panel) playersList(w http.ResponseWriter, r *http.Request) {
@@ -761,12 +733,8 @@ func (p *panel) commandsExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := p.game.executeWithFeedback(toExec, 5*time.Second, 1500*time.Millisecond); errors.Is(err, errNotRunning) || errors.Is(err, errCommandBusy) {
-		writeError(w, http.StatusConflict, err.Error())
-	} else if errors.Is(err, errCommandEchoTimeout) {
-		writeError(w, http.StatusGatewayTimeout, err.Error())
-	} else if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := p.game.executeWithFeedback(toExec, 5*time.Second, 1500*time.Millisecond); err != nil {
+		writeCommandError(w, err)
 	} else {
 		w.WriteHeader(http.StatusNoContent)
 	}
