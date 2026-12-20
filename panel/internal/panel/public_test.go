@@ -114,6 +114,79 @@ func TestPublicLeaderboardRouting(t *testing.T) {
 	}
 }
 
+func TestPublicFriendlyFireStatistics(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "friendly-fire.db")
+	stats, err := openStats(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A historical lifetime total is not associated with a recorded map run.
+	if _, err := stats.db.Exec(`INSERT INTO players(steam_id, name, points, common_kills, special_kills, headshots, revives, campaigns, ff_damage) VALUES (76561198000000001, 'Alice', 5, 0, 0, 0, 0, 0, 7)`); err != nil {
+		t.Fatal(err)
+	}
+	stats.offer("[L4D2STATS/2] mapstart 1 63316d315f686f74656c") // c1m1_hotel
+	stats.offer("[L4D2STATS/2] flush 1 76561198000000001 416c696365 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,0,0")
+	stats.offer("[L4D2STATS/2] flush 1 76561198000000001 416c696365 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,0,0")
+	stats.offer("[L4D2STATS/2] mapstart 2 63316d325f73747265657473") // c1m2_streets
+	stats.offer("[L4D2STATS/2] flush 2 76561198000000001 416c696365 1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8,0,0")
+	stats.offer("[L4D2STATS/2] mapstart 3 63326d315f68696768776179") // c2m1_highway
+	stats.offer("[L4D2STATS/2] flush 3 76561198000000001 416c696365 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,5,0,0")
+	if err := stats.close(); err != nil {
+		t.Fatal(err)
+	}
+	stats, err = openStats(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stats.close()
+	var campaignID, gameID int64
+	if err := stats.db.QueryRow(`SELECT campaign_id FROM campaign_maps WHERE map_name = 'c1m1_hotel'`).Scan(&campaignID); err != nil {
+		t.Fatal(err)
+	}
+	if err := stats.db.QueryRow(`SELECT id FROM game_sessions WHERE map_name = 'c1m1_hotel'`).Scan(&gameID); err != nil {
+		t.Fatal(err)
+	}
+	p := &panel{stats: stats, game: &supervisor{state: "stopped"}, ctx: t.Context()}
+	h := p.handler(newBasicAuth("secret"))
+	settings, err := json.Marshal(publicSettings{Enabled: true, PanelHost: "panel.example", PublicHost: "scores.example", Scheme: "https"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "http://panel.example/api/public-settings", bytes.NewReader(settings))
+	r.Header.Set("Content-Type", "application/json")
+	r.SetBasicAuth("admin", "secret")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("settings: %d %s", w.Code, w.Body.String())
+	}
+	for _, tc := range []struct {
+		path           string
+		points, damage int
+	}{
+		{"/", 6, 33},
+		{fmt.Sprintf("/?campaign=%d", campaignID), 1, 21},
+		{"/?map=c1m1_hotel", 0, 13},
+		{"/?map=c2m1_highway", 0, 5},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://scores.example"+tc.path, nil))
+			body := w.Body.String()
+			for _, want := range []string{`<th scope="col">Friendly fire damage</th>`, fmt.Sprintf(`<td data-label="Friendly fire damage">%d</td>`, tc.damage), fmt.Sprintf(`<td data-label="Points">%d</td>`, tc.points), "Alice"} {
+				if w.Code != http.StatusOK || !strings.Contains(body, want) {
+					t.Errorf("%s: status %d, missing %q in %s", tc.path, w.Code, want, body)
+				}
+			}
+		})
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, fmt.Sprintf("http://scores.example/history/%d", gameID), nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Friendly fire damage: 13") || !strings.Contains(w.Body.String(), "Points: 0") {
+		t.Fatalf("game detail: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestPublicGameHistory(t *testing.T) {
 	stats, err := openStats(filepath.Join(t.TempDir(), "history.db"))
 	if err != nil {

@@ -330,7 +330,7 @@ You can also manage admins directly in the dashboard under **Config** → **Sour
 The dashboard includes a self-contained SQLite leaderboard stored at `/data/rankings.db` (WAL mode, persisted in the `l4d2_data` Docker volume). It uses a custom thin plugin (`plugins/l4d2_panel_bridge.sp`) and does **not** import legacy external MySQL stats schemas (such as `Jackzmc/l4d2-stats-plugin` or `l4d2_simpleplayerstats`).
 
 - **SourceMod compilation:** During `docker build`, when `INSTALL_SOURCEMOD=true`, `l4d2_panel_bridge.sp` is compiled with SourceMod's bundled `spcomp64` (or `spcomp`) into `/server/left4dead2/addons/sourcemod/plugins/l4d2_panel_bridge.smx`.
-- **Transport:** The plugin performs no SQL, extensions, or network I/O. It buffers player counters and emits only these `PrintToServer` lines:
+- **Transport:** The plugin performs no SQL, extensions, or network I/O. It buffers player counters and emits these stats `PrintToServer` lines:
   - `[L4D2STATS/2] mapstart <session> <hex-utf8-map>`
   - `[L4D2STATS/2] seen <session> <steam64> <hex-utf8-name>` (no flag)
   - `[L4D2STATS/2] flush <session> <steam64> <hex-utf8-name> <values>`, where `values` contains 19 comma-separated counters in order: common, headshots, smoker, boomer, hunter, spitter, jockey, charger, tank, witch, medkits, pills, adrenaline, defibs, incaps, deaths, friendly-fire damage, revives, and finales. Witch kills have their own field.
@@ -342,6 +342,9 @@ The dashboard includes a self-contained SQLite leaderboard stored at `/data/rank
   - `special` (`player_death` for team 3 Special Infected / Tank, or `witch_killed`, by an authenticated human survivor): `+5` pts (`+1` headshot bonus on `player_death`)
   - `revive` (`revive_success` with `ledge_hang == 0`, by an authenticated human survivor): `+5` pts
   - `finale` (`finale_win` awarded to surviving authenticated human survivors): `+25` pts
+  - `friendly-fire damage` (`player_hurt` positive `dmg_health` by an authenticated human survivor against another survivor, including bots): records the reported health damage, with no point penalty. Self-damage, world/enemy damage, bot attackers and zero-damage events are excluded. Only damage reported by the game in this event is collected.
+  - The public leaderboard's **Friendly fire damage** column follows the selected map and campaign filters. Previously unrecorded damage cannot be recovered.
+  - In-game chat groups qualifying hits by attacker and victim, announcing their names and total damage after 5 seconds without another hit by that attacker on that victim. Each new hit extends the wait. Set `l4d2_panel_ff_notice_delay 10` in the dashboard **Console** or an admin server console to change the delay live; `0` disables notices without disabling stat collection. To persist it, set the ConVar in `mods/cfg/sourcemod/l4d2_panel_bridge.cfg` using the deployment's cfg overlay, or in the generated `cfg/sourcemod/l4d2_panel_bridge.cfg` using the panel Files editor where available. Changing the delay or ending the map discards pending notices; a client disconnecting discards notices involving that client.
 - **Limitations:**
   - Only authenticated non-bot players with a valid SteamID64 are scored (bots and `ledge_hang` pull-ups are excluded).
   - `witch_killed` does not emit a headshot field in L4D2 game events, so headshot bonuses apply only to `infected_death` and `player_death`.

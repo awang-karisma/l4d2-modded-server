@@ -41,9 +41,16 @@ enum struct PlayerStats
 }
 
 static PlayerStats g_Stats[MAXPLAYERS + 1];
+static ConVar g_FriendlyFireNoticeDelay;
+static int g_FriendlyFireDamage[MAXPLAYERS + 1][MAXPLAYERS + 1];
+static float g_FriendlyFireDeadline[MAXPLAYERS + 1][MAXPLAYERS + 1];
+static Handle g_FriendlyFireTimer[MAXPLAYERS + 1][MAXPLAYERS + 1];
 
 public void OnPluginStart()
 {
+	g_FriendlyFireNoticeDelay = CreateConVar("l4d2_panel_ff_notice_delay", "5", "Seconds of quiet before a friendly-fire notice; 0 disables chat notices.", _, true, 0.0);
+	g_FriendlyFireNoticeDelay.AddChangeHook(OnFriendlyFireDelayChanged);
+	AutoExecConfig(true, "l4d2_panel_bridge");
 	RegServerCmd("sm_panel_config", Command_PanelConfig);
 	RegServerCmd("sm_panel_commands", Command_PanelCommands);
 	RegServerCmd("sm_panel_players", Command_PanelPlayers);
@@ -58,7 +65,7 @@ public void OnPluginStart()
 	HookEvent("adrenaline_used", Event_AdrenalineUsed);
 	HookEvent("defibrillator_used", Event_DefibrillatorUsed);
 	HookEvent("player_incapacitated", Event_PlayerIncapacitated);
-	HookEvent("friendly_fire", Event_FriendlyFire);
+	HookEvent("player_hurt", Event_PlayerHurt);
 	HookEvent("player_entered_checkpoint", Event_PlayerEnteredCheckpoint);
 	CreateTimer(120.0, Timer_FlushAll, _, TIMER_REPEAT);
 }
@@ -70,6 +77,7 @@ public void OnConfigsExecuted()
 
 public void OnMapStart()
 {
+	ClearFriendlyFireNotices();
 	g_iSessionCounter++;
 	char map[PLATFORM_MAX_PATH];
 	GetCurrentMap(map, sizeof(map));
@@ -80,6 +88,7 @@ public void OnMapStart()
 
 public void OnMapEnd()
 {
+	ClearFriendlyFireNotices();
 	for (int client = 1; client <= MaxClients; client++)
 	{
 		if (IsClientInGame(client) && IsValidHumanClient(client))
@@ -456,12 +465,14 @@ public void OnClientConnected(int client)
 {
 	PlayerStats empty;
 	g_Stats[client] = empty;
+	ClearClientFriendlyFireNotices(client);
 }
 
 public void OnClientDisconnect(int client)
 {
 	if (client >= 1 && client <= MaxClients)
 	{
+		ClearClientFriendlyFireNotices(client);
 		// Client may still be valid at this point
 		FlushPlayerStats(client);
 	}
@@ -642,15 +653,94 @@ public void Event_PlayerIncapacitated(Event event, const char[] name, bool dontB
 	g_Stats[victim].incaps++;
 }
 
-public void Event_FriendlyFire(Event event, const char[] name, bool dontBroadcast)
+public void Event_PlayerHurt(Event event, const char[] name, bool dontBroadcast)
 {
 	int attacker = GetClientOfUserId(event.GetInt("attacker"));
-	if (!IsValidHumanSurvivor(attacker))
+	int victim = GetClientOfUserId(event.GetInt("userid"));
+	int damage = event.GetInt("dmg_health");
+	if (damage <= 0 || !IsValidHumanSurvivor(attacker) || victim == attacker
+		|| victim < 1 || victim > MaxClients || !IsClientInGame(victim)
+		|| GetClientTeam(victim) != TEAM_SURVIVOR)
 	{
 		return;
 	}
-	int damage = event.GetInt("damage");
+
 	g_Stats[attacker].ff_damage += damage;
+	float delay = g_FriendlyFireNoticeDelay.FloatValue;
+	if (delay > 0.0)
+	{
+		float now = GetGameTime();
+		AnnounceFriendlyFireIfDue(attacker, victim, now);
+		if (g_FriendlyFireTimer[attacker][victim] == null)
+		{
+			g_FriendlyFireTimer[attacker][victim] = CreateTimer(delay, Timer_FriendlyFireNotice, attacker * (MAXPLAYERS + 1) + victim);
+		}
+		g_FriendlyFireDamage[attacker][victim] += damage;
+		g_FriendlyFireDeadline[attacker][victim] = now + delay;
+	}
+}
+
+public void OnFriendlyFireDelayChanged(ConVar convar, const char[] oldValue, const char[] newValue)
+{
+	ClearFriendlyFireNotices();
+}
+
+static void ClearFriendlyFireNotices()
+{
+	for (int attacker = 1; attacker <= MaxClients; attacker++)
+	{
+		for (int victim = 1; victim <= MaxClients; victim++)
+		{
+			ClearFriendlyFirePair(attacker, victim);
+		}
+	}
+}
+
+static void ClearClientFriendlyFireNotices(int client)
+{
+	for (int other = 1; other <= MaxClients; other++)
+	{
+		ClearFriendlyFirePair(client, other);
+		ClearFriendlyFirePair(other, client);
+	}
+}
+
+static void ClearFriendlyFirePair(int attacker, int victim)
+{
+	delete g_FriendlyFireTimer[attacker][victim];
+	g_FriendlyFireDamage[attacker][victim] = 0;
+}
+
+static void AnnounceFriendlyFireIfDue(int attacker, int victim, float now)
+{
+	int damage = g_FriendlyFireDamage[attacker][victim];
+	if (damage == 0 || now < g_FriendlyFireDeadline[attacker][victim])
+	{
+		return;
+	}
+	ClearFriendlyFirePair(attacker, victim);
+	if (IsClientInGame(attacker) && IsClientInGame(victim))
+	{
+		PrintToChatAll("[Friendly Fire] %N hit %N for %d damage.", attacker, victim, damage);
+	}
+}
+
+public Action Timer_FriendlyFireNotice(Handle timer, int pair)
+{
+	int attacker = pair / (MAXPLAYERS + 1);
+	int victim = pair % (MAXPLAYERS + 1);
+	g_FriendlyFireTimer[attacker][victim] = null;
+	float now = GetGameTime();
+	float remaining = g_FriendlyFireDeadline[attacker][victim] - now;
+	if (remaining > 0.0)
+	{
+		g_FriendlyFireTimer[attacker][victim] = CreateTimer(remaining, Timer_FriendlyFireNotice, pair);
+	}
+	else
+	{
+		AnnounceFriendlyFireIfDue(attacker, victim, now);
+	}
+	return Plugin_Stop;
 }
 
 public void Event_PlayerEnteredCheckpoint(Event event, const char[] name, bool dontBroadcast)
