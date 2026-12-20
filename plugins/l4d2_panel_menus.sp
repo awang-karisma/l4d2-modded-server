@@ -23,6 +23,7 @@ StringMap g_Commands;
 ArrayList g_GroupNames;
 ArrayList g_GroupValues;
 Menu g_Open[MAXPLAYERS + 1];
+bool g_Direct[MAXPLAYERS + 1];
 int g_Depth[MAXPLAYERS + 1];
 char g_ID[MAXPLAYERS + 1][DEPTH][ID_SIZE];
 char g_Category[MAXPLAYERS + 1][DEPTH][NAME_SIZE];
@@ -218,8 +219,7 @@ public Action OpenMenuCommand(int client, int args)
 	g_Depth[client] = 0;
 	strcopy(g_ID[client][0], ID_SIZE, id);
 	g_Category[client][0][0] = '\0';
-	g_Step[client] = 0;
-	ShowPage(client);
+	EnterMenu(client);
 	return Plugin_Handled;
 }
 
@@ -257,6 +257,44 @@ KeyValues CurrentItem(int client)
 		return null;
 	}
 	return kv;
+}
+
+bool OnlySection(KeyValues kv, char[] name, int size)
+{
+	return kv.GotoFirstSubKey() && kv.GetSectionName(name, size) && !kv.GotoNextKey();
+}
+
+void EnterMenu(int client)
+{
+	int depth = g_Depth[client];
+	KeyValues kv = Definition(g_ID[client][depth]);
+	g_Open[client] = null;
+	g_Step[client] = 0;
+	if (kv == null)
+	{
+		return;
+	}
+	g_Direct[client] = kv.GetNum("direct") == 1;
+	if (!g_Direct[client])
+	{
+		ShowPage(client);
+		return;
+	}
+	kv = Current(client);
+	char category[NAME_SIZE], entry[NAME_SIZE], picker[NAME_SIZE], link[ID_SIZE];
+	if (kv != null && OnlySection(kv, category, sizeof(category)) && Allowed(client, kv)
+		&& OnlySection(kv, entry, sizeof(entry)) && Allowed(client, kv))
+	{
+		kv.GetString("menu", link, sizeof(link));
+		if (!link[0] && OnlySection(kv, picker, sizeof(picker)) && StrEqual(picker, "1"))
+		{
+			strcopy(g_Category[client][depth], NAME_SIZE, category);
+			strcopy(g_Item[client], NAME_SIZE, entry);
+			NextArgument(client);
+			return;
+		}
+	}
+	PrintToChat(client, "[Menu] This picker is unavailable or you do not have access.");
 }
 
 void ShowPage(int client)
@@ -380,7 +418,7 @@ public void MenuHandler_Main(Menu menu, MenuAction action, int client, int item)
 			g_Depth[client] = depth;
 			strcopy(g_ID[client][depth], ID_SIZE, other);
 			g_Category[client][depth][0] = '\0';
-			ShowPage(client);
+			EnterMenu(client);
 			return;
 		}
 		g_Step[client] = 0;
@@ -447,7 +485,7 @@ void NextArgument(int client)
 	kv.GetString("title", title, sizeof(title), "Select an option");
 	Menu menu = new Menu(MenuHandler_Argument);
 	menu.SetTitle("%s", title);
-	menu.ExitBackButton = true;
+	menu.ExitBackButton = !g_Direct[client] || g_Depth[client] > 0;
 	char info[NAME_SIZE + 1], label[NAME_SIZE], value[NAME_SIZE + 1];
 	if (StrEqual(type, "player") || (StrEqual(type, "groupplayer") && !StrEqual(mode, "server")))
 	{
@@ -520,6 +558,10 @@ void NextArgument(int client)
 			}
 		}
 	}
+	if (g_Direct[client] && StrEqual(type, "player") && menu.ItemCount == 0)
+	{
+		menu.AddItem("", "No matching players", ITEMDRAW_DISABLED);
+	}
 	Display(client, menu);
 }
 
@@ -532,6 +574,11 @@ public void MenuHandler_Argument(Menu menu, MenuAction action, int client, int i
 	if (action == MenuAction_Cancel && item == MenuCancel_ExitBack)
 	{
 		g_Step[client] = 0;
+		if (g_Direct[client])
+		{
+			g_Direct[client] = false;
+			g_Depth[client]--;
+		}
 		ShowPage(client);
 		return;
 	}
@@ -644,7 +691,15 @@ void RunAction(int client)
 	if (kv == null || !CollectArguments(client, kv))
 	{
 		PrintToChat(client, "[Menu] That option or player is no longer available.");
-		ShowPage(client);
+		if (g_Direct[client])
+		{
+			g_Step[client] = 0;
+			NextArgument(client);
+		}
+		else
+		{
+			ShowPage(client);
+		}
 		return;
 	}
 	kv.GetString("cmd", command, sizeof(command));

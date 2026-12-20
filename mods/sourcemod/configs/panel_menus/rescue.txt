@@ -4,6 +4,7 @@
 	"command" "sm_rescue"
 	"admin" "sm_admin"
 	"enabled" "1"
+	"direct" "1"
 	"Commands"
 	{
 		"L4D2 Tools"

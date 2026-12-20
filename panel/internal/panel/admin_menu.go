@@ -82,6 +82,9 @@ func renderMenuCategories(categories []adminMenuCategory, standalone *panelMenuF
 		field(1, "title", standalone.Title)
 		field(1, "command", standalone.Command)
 		field(1, "admin", standalone.Admin)
+		if standalone.Direct {
+			field(1, "direct", "1")
+		}
 		if standalone.Enabled {
 			field(1, "enabled", "1")
 		} else {

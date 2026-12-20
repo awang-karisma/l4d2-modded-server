@@ -26,6 +26,7 @@ type panelMenuSummary struct {
 type panelMenuFile struct {
 	panelMenuSummary
 	Admin      string              `json:"admin"`
+	Direct     bool                `json:"direct"`
 	Categories []adminMenuCategory `json:"categories"`
 	Revision   string              `json:"revision"`
 	Exists     bool                `json:"exists"`
@@ -51,6 +52,13 @@ func parsePanelMenu(id, content string) (panelMenuFile, error) {
 	default:
 		return menu, fmt.Errorf("enabled must be 0 or 1")
 	}
+	switch takeMenuField(values, "direct") {
+	case "", "0":
+	case "1":
+		menu.Direct = true
+	default:
+		return menu, fmt.Errorf("direct must be 0 or 1")
+	}
 	entries, ok := sections["commands"]
 	if !ok || len(sections) != 1 || len(values) != 0 {
 		return menu, fmt.Errorf("unsupported fields or missing Commands section")
@@ -74,6 +82,10 @@ func renderPanelMenu(menu panelMenuFile) (string, error) {
 	}
 	if len(menu.Categories) == 0 {
 		return "", fmt.Errorf("add at least one menu category")
+	}
+	if menu.Direct && (len(menu.Categories) != 1 || len(menu.Categories[0].Items) != 1 ||
+		menu.Categories[0].Items[0].Menu != "" || len(menu.Categories[0].Items[0].Steps) != 1) {
+		return "", fmt.Errorf("direct picker layout requires one category, one command entry, and one argument picker")
 	}
 	return renderMenuCategories(menu.Categories, &menu)
 }

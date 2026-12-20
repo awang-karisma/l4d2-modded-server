@@ -30,7 +30,7 @@ function TextField(props) {
 export default function AdminMenu(props) {
   const standalone = !!props.standalone;
   const fileEndpoint = standalone ? 'panel-menus/file' : 'admin-menu';
-  const [menu, setMenu] = createStore({id:'', title:'', command:'', admin:'', enabled:true, categories:[]});
+  const [menu, setMenu] = createStore({id:'', title:'', command:'', admin:'', enabled:true, direct:false, categories:[]});
   const [files, setFiles] = createSignal([]);
   const [newID, setNewID] = createSignal('');
   const [revision, setRevision] = createSignal('');
@@ -44,8 +44,8 @@ export default function AdminMenu(props) {
   const update = fn => { setMenu(produce(fn)); setDirty(true); setMessage(''); };
   function apply(result) {
     if (standalone) {
-      const {id, title, command, admin, enabled} = result;
-      setMenu({id, title, command, admin, enabled});
+      const {id, title, command, admin, enabled, direct} = result;
+      setMenu({id, title, command, admin, enabled, direct});
     }
     setMenu('categories', result.categories.map(category => ({...category, items:(category.items || []).map(item => ({
       ...item, execute:item.menu ? '' : item.execute || 'player', steps:(item.steps || []).map(step => ({...step, type:step.type || 'list', options:step.options || []})),
@@ -132,8 +132,13 @@ export default function AdminMenu(props) {
               <TextField label="Menu title" value={menu.title} max="63" required change={value => update(d => { d.title = value; })} />
               <TextField label="Opening command" value={menu.command} max="31" placeholder="sm_rescue" change={value => update(d => { d.command = value; })} />
               <TextField label="Menu access command" value={menu.admin} max="29" placeholder="Blank allows all players" change={value => update(d => { d.admin = value; })} />
+              <label>Menu layout<select value={menu.direct ? 'direct' : 'categories'} onChange={e => update(d => { d.direct = e.currentTarget.value === 'direct'; })}>
+                <option value="categories">Browse categories</option>
+                <option value="direct">Open argument picker directly</option>
+              </select></label>
             </div>
             <label><input type="checkbox" checked={menu.enabled} onChange={e => update(d => { d.enabled = e.currentTarget.checked; })} /> Enable menu</label>
+            <Show when={menu.direct}><p class="annotation">Opens the picker immediately. Configure one category, one command, and one argument menu.</p></Show>
             <p class="annotation"><code>panel_menus/{menu.id}.txt</code> · Leave the opening command blank to open this file only as a submenu.</p>
           </Show>
           <Show when={!menu.categories.length}><p class="empty">No custom categories. Add one to place commands in the in-game menu.</p></Show>

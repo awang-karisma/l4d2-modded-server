@@ -23,7 +23,7 @@ func TestPanelMenuDefaultConfig(t *testing.T) {
 	}
 	item := menu.Categories[0].Items[0]
 	step := item.Steps[0]
-	if menu.Command != "sm_rescue" || !menu.Enabled || menu.Admin != "sm_admin" || item.Command != "sm_respawn #1" || item.Execute != "player" || step.Method != "userid" || step.State != "dead" || step.Team != "survivor" {
+	if menu.Command != "sm_rescue" || !menu.Enabled || !menu.Direct || menu.Admin != "sm_admin" || item.Command != "sm_respawn #1" || item.Execute != "player" || step.Method != "userid" || step.State != "dead" || step.Team != "survivor" {
 		t.Fatalf("wrong bundled menu: %+v, action %+v", menu, item)
 	}
 	text, err := renderPanelMenu(menu)
@@ -83,8 +83,16 @@ func TestPanelMenuFiles(t *testing.T) {
 	}
 	a.Title, a.Command = "Rescue", "sm_rescue"
 	a.Categories = defaultAdminMenu()
+	a.Direct = true
 	request(http.MethodPost, endpoint, a, 200)
 	request(http.MethodPost, endpoint, a, 409)
+	if !get("rescue").Direct {
+		t.Fatal("direct layout was not persisted")
+	}
+	a = get("rescue")
+	a.Categories[0].Items[0].Steps = append(a.Categories[0].Items[0].Steps, adminMenuStep{Type: "onoff"})
+	a.Categories[0].Items[0].Command += " @2"
+	request(http.MethodPost, endpoint, a, 400)
 	b := get("community")
 	b.Title, b.Command, b.Admin = "Community", "sm_rescue", ""
 	b.Categories = []adminMenuCategory{{Name: "Tools", Items: []adminMenuItem{{Name: "Rescue options", Menu: "rescue"}}}}
@@ -95,6 +103,9 @@ func TestPanelMenuFiles(t *testing.T) {
 	b.Categories[0].Items[0].Menu = "community"
 	request(http.MethodPost, endpoint, b, 400)
 	b.Categories[0].Items[0].Menu = "rescue"
+	b.Direct = true
+	request(http.MethodPost, endpoint, b, 400)
+	b.Direct = false
 	request(http.MethodPost, endpoint, b, 200)
 	result := get("community")
 	if !result.Exists || result.Admin != "" || result.Categories[0].Items[0].Menu != "rescue" {
