@@ -2,7 +2,14 @@
 .gitignore
 .env
 .env.example
-mods/
+mods/*
+!mods/sourcemod/
+mods/sourcemod/*
+!mods/sourcemod/configs/
+mods/sourcemod/configs/*
+!mods/sourcemod/configs/panel_menus/
+mods/sourcemod/configs/panel_menus/*
+!mods/sourcemod/configs/panel_menus/rescue.txt
 config/
 README.md
 docker-compose.yml

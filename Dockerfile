@@ -57,8 +57,9 @@ RUN if [ "${INSTALL_SOURCEMOD}" = "true" ] && [ "${INSTALL_METAMOD}" != "true" ]
         curl -fsSL "${sm_url}" | tar -xzf - -C /server/left4dead2; \
     fi
 
-# Compile the bundled panel stats and runtime configuration bridge
-COPY plugins/l4d2_panel_bridge.sp /tmp/l4d2_panel_bridge.sp
+# Compile the bundled panel bridge and standalone menu plugin.
+COPY plugins/l4d2_panel_bridge.sp plugins/l4d2_panel_menus.sp /tmp/
+COPY mods/sourcemod/configs/panel_menus/rescue.txt /tmp/panel-rescue.txt
 RUN if [ "${INSTALL_SOURCEMOD}" = "true" ] && [ -d /server/left4dead2/addons/sourcemod/scripting ]; then \
         spcomp_bin=""; \
         if [ -x /server/left4dead2/addons/sourcemod/scripting/spcomp64 ]; then \
@@ -69,12 +70,15 @@ RUN if [ "${INSTALL_SOURCEMOD}" = "true" ] && [ -d /server/left4dead2/addons/sou
             echo "ERROR: SourceMod compiler (spcomp/spcomp64) not found." >&2; \
             exit 1; \
         fi; \
-        "${spcomp_bin}" \
-            -i /server/left4dead2/addons/sourcemod/scripting/include \
-            -o /server/left4dead2/addons/sourcemod/plugins/l4d2_panel_bridge.smx \
-            /tmp/l4d2_panel_bridge.sp; \
+        for plugin in l4d2_panel_bridge l4d2_panel_menus; do \
+            "${spcomp_bin}" \
+                -i /server/left4dead2/addons/sourcemod/scripting/include \
+                -o "/server/left4dead2/addons/sourcemod/plugins/${plugin}.smx" \
+                "/tmp/${plugin}.sp"; \
+        done; \
+        install -Dm644 /tmp/panel-rescue.txt /server/left4dead2/addons/sourcemod/configs/panel_menus/rescue.txt; \
     fi; \
-    rm -f /tmp/l4d2_panel_bridge.sp
+    rm -f /tmp/l4d2_panel_bridge.sp /tmp/l4d2_panel_menus.sp /tmp/panel-rescue.txt
 
 # Provision non-root l4d2 user/group with configurable UID/GID (reusing/renaming existing
 # Ubuntu UID/GID 1000 safely), mirror Steam SDK symlinks, and chown writable directories.

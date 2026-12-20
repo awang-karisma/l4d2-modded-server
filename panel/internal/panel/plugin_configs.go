@@ -587,7 +587,7 @@ func writePluginConfigToGameDir(gameDir string, scope pluginConfigScope, canonic
 	return true, nil
 }
 
-func savePluginConfig(gameDir, modsDir string, db *sql.DB, rawPath, content string) (pluginConfigFile, error) {
+func savePluginConfig(gameDir, modsDir string, db *sql.DB, rawPath, content string, allowCreate bool) (pluginConfigFile, error) {
 	scope, rel, canonical, ok := parsePluginConfigPath(rawPath)
 	if !ok {
 		return pluginConfigFile{}, errInvalidPluginConfigPath
@@ -610,7 +610,7 @@ func savePluginConfig(gameDir, modsDir string, db *sql.DB, rawPath, content stri
 	if err != nil {
 		return pluginConfigFile{}, err
 	}
-	if !hasOverlay && !hasGame && !hasOverride {
+	if !allowCreate && !hasOverlay && !hasGame && !hasOverride {
 		return pluginConfigFile{}, errUnknownPluginConfig
 	}
 
@@ -787,7 +787,7 @@ func (p *panel) pluginConfigSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer p.release()
-	file, err := savePluginConfig(p.gameDir, p.modsDir, p.pluginConfigDB(), body.Path, *body.Content)
+	file, err := savePluginConfig(p.gameDir, p.modsDir, p.pluginConfigDB(), body.Path, *body.Content, false)
 	if err != nil {
 		writePluginConfigError(w, err, "could not save plugin config file")
 		return

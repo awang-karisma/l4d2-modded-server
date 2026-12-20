@@ -730,6 +730,33 @@ tbody td small { display: block; color: var(--muted); font: .69rem/1.4 var(--dat
 }
 
 /* Files page */
+.admin-menu { margin-bottom: 1.5rem; border-block: 1px solid var(--edge); padding: .7rem 0; }
+.admin-menu summary { cursor: pointer; color: var(--text); overflow-wrap: anywhere; }
+.admin-menu > summary { font: 700 1.25rem var(--display); }
+.admin-menu :is(summary:hover, summary:focus-visible) { color: var(--amber-light); }
+.admin-menu p { max-width: 70ch; margin-top: .5rem; }
+.admin-menu fieldset { min-inline-size: 0; }
+.admin-menu form > fieldset { border: 0; margin: .7rem 0 0; padding: 0; }
+.admin-menu-category { padding: .8rem 0; border-bottom: 1px solid var(--rule); }
+.admin-menu-category > summary span, .admin-menu-item > summary code { margin-inline-start: .5rem; color: var(--muted); }
+.admin-menu-item { margin-top: .65rem; padding: .65rem .75rem; background: var(--panel); border: 1px solid var(--rule); }
+.admin-menu-fields, .admin-menu-options { display: grid; gap: .6rem; margin: .6rem 0; }
+.admin-menu-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+.admin-menu-options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); align-items: end; }
+.admin-menu :is(.admin-menu-fields, .admin-menu-options) label { display: grid; gap: .25rem; min-width: 0; }
+.admin-menu :is(input:not([type="checkbox"]), select) {
+  width: 100%; min-width: 0; min-height: 2.5rem; padding: .4rem .6rem;
+  background: var(--inset); border: 1px solid var(--edge); border-radius: 0;
+  color: var(--text); font: inherit;
+}
+.admin-menu input::placeholder { color: var(--muted); }
+.panel-menu-picker { border: 0; border-bottom: 1px solid var(--rule); margin: .7rem 0; padding: 0 0 .7rem; }
+.admin-menu input[type="checkbox"] { accent-color: var(--amber); }
+.admin-menu-step { border: 1px solid var(--rule); margin: .7rem 0 0; padding: .5rem .65rem .65rem; }
+.admin-menu-step legend { color: var(--muted); padding-inline: .35rem; }
+.admin-menu-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .7rem; }
+.admin-menu > .feedback:empty { display: none; }
+
 .files-layout {
   display: grid;
   grid-template-columns: minmax(17rem, 22.5rem) minmax(0, 1fr);

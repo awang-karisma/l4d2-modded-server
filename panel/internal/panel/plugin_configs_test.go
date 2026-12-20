@@ -7,8 +7,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParsePluginConfigPath(t *testing.T) {
@@ -302,6 +304,8 @@ func TestPluginConfigReloadClassificationAndExecution(t *testing.T) {
 	file(t, filepath.Join(gameDir, "addons/sourcemod/configs/core.cfg"), []byte("\"Core\" {}\n"), 0644)
 	file(t, filepath.Join(gameDir, "addons/sourcemod/configs/custom/advertisements.txt"), []byte("\"Advertisements\" {}\n"), 0644)
 	file(t, filepath.Join(gameDir, "addons/sourcemod/plugins/l4d2_panel_bridge.smx"), []byte("smx"), 0644)
+	file(t, filepath.Join(gameDir, adminMenuPath), []byte(`"Commands" {}`), 0644)
+	file(t, filepath.Join(gameDir, "addons/sourcemod/plugins/adminmenu.smx"), []byte("smx"), 0644)
 	file(t, filepath.Join(modsDir, "sourcemod/plugins/l4d2_multislots.smx"), []byte("smx"), 0644)
 	file(t, filepath.Join(modsDir, "sourcemod/plugins/advertisements.smx"), []byte("smx"), 0644)
 	file(t, filepath.Join(modsDir, "sourcemod/plugins/disabled/off_plugin.smx"), []byte("smx"), 0644)
@@ -349,7 +353,7 @@ func TestPluginConfigReloadClassificationAndExecution(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &listResp); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(listResp.Plugins, ",") != "advertisements.smx,l4d2_multislots.smx" {
+	if strings.Join(listResp.Plugins, ",") != "adminmenu.smx,advertisements.smx,l4d2_multislots.smx" {
 		t.Fatalf("plugins = %v", listResp.Plugins)
 	}
 
@@ -366,6 +370,7 @@ func TestPluginConfigReloadClassificationAndExecution(t *testing.T) {
 		{"addons/sourcemod/configs/admin_groups.cfg", true, "sm_reloadadmins", false, ""},
 		{"addons/sourcemod/configs/core.cfg", false, "", false, ""},
 		{"addons/sourcemod/configs/custom/advertisements.txt", false, "", true, "advertisements.smx"},
+		{adminMenuPath, false, "", true, ""},
 	} {
 		w := req(http.MethodGet, "/api/plugin-configs/file?path="+tc.path, nil)
 		if w.Code != http.StatusOK {
@@ -383,6 +388,11 @@ func TestPluginConfigReloadClassificationAndExecution(t *testing.T) {
 	}
 
 	// Reject reload while server is stopped.
+	menuReload := map[string]string{"path": adminMenuPath, "target": "plugin", "plugin": "adminmenu.smx"}
+	w = req(http.MethodPost, "/api/plugin-configs/reload", menuReload)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("admin menu reload while stopped got %d: %s", w.Code, w.Body.String())
+	}
 	w = req(http.MethodPost, "/api/plugin-configs/reload", map[string]string{
 		"path":   "cfg/sourcemod/l4d2_multislots.cfg",
 		"target": "config",
@@ -441,5 +451,15 @@ func TestPluginConfigReloadClassificationAndExecution(t *testing.T) {
 	})
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"sm plugins reload advertisements.smx"`) {
 		t.Fatalf("plugin reload got %d: %s", w.Code, w.Body.String())
+	}
+
+	w = req(http.MethodPost, "/api/plugin-configs/reload", menuReload)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"sm plugins reload adminmenu.smx"`) {
+		t.Fatalf("admin menu reload got %d: %s", w.Code, w.Body.String())
+	}
+	for deadline := time.Now().Add(2 * time.Second); !slices.Contains(sup.logs.snapshot(), "cmd: sm plugins reload adminmenu.smx"); time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("reload command did not reach game console: %q", sup.logs.snapshot())
+		}
 	}
 }

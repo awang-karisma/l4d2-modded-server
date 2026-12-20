@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import { errorText } from '../panel';
 import { bytes } from './Maps';
+import AdminMenu from './AdminMenu';
 
 const scopes = [
   ['all', 'All'],
@@ -336,6 +337,9 @@ export default function Files(props) {
         </div>
         <button type="button" disabled={p.loading['plugin-configs'] || saving()} onClick={refreshAll}>Refresh</button>
       </header>
+
+      <AdminMenu panel={p} />
+      <AdminMenu panel={p} standalone />
 
       <div class="files-layout">
         <aside class="files-browser" aria-label="Config file browser">

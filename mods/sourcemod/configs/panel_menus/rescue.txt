@@ -1,0 +1,27 @@
+"Menu"
+{
+	"title" "L4D2 Rescue"
+	"command" "sm_rescue"
+	"admin" "sm_admin"
+	"enabled" "1"
+	"Commands"
+	{
+		"L4D2 Tools"
+		{
+			"Respawn player"
+			{
+				"cmd" "sm_respawn #1"
+				"admin" "sm_respawn"
+				"execute" "player"
+				"1"
+				{
+					"type" "player"
+					"title" "Select a dead survivor"
+					"method" "userid"
+					"state" "dead"
+					"team" "survivor"
+				}
+			}
+		}
+	}
+}
