@@ -25,6 +25,92 @@ docker compose down            # Stop and remove container (keeps l4d2_data and 
 
 > **Architecture:** `docker-compose.yml` sets `platform: linux/amd64` because `srcds_linux` is an x86/x86_64 Linux binary (required on Docker Desktop for Apple Silicon / ARM64 hosts).
 
+## Local Development Without Docker
+
+Use this workflow on x86-64 Linux to run the native supervisor, game server, and both panel plugins together. You need the distro's 32-bit Linux runtime (the retail `srcds_linux` and SteamCMD need it), plus Go, Node.js, pnpm, `curl`, and `tar`. Run the commands from the repo root. `make dev` and `make run` use a placeholder game directory by default; use the launch command below for game integration.
+
+### Install the retail server and mod loaders
+
+Install Steam app `222860` (Left 4 Dead 2 Dedicated Server), not the separate legacy Beta tool. If you already have SteamCMD or the retail server, reuse that installation rather than downloading it again. This example keeps both under the gitignored `.dev/` directory:
+
+```bash
+local_root="$PWD/.dev/l4d2-local"
+mkdir -p "$local_root/steamcmd" "$local_root/server"
+(
+  set -euo pipefail
+  curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz \
+    | tar -xz -C "$local_root/steamcmd"
+  "$local_root/steamcmd/steamcmd.sh" \
+    +force_install_dir "$local_root/server" \
+    +login anonymous +app_update 222860 validate +quit
+  test -x "$local_root/server/srcds_linux"
+  test -d "$local_root/server/left4dead2"
+)
+```
+
+Install the same Linux branches as the Docker build (Metamod:Source 1.12 and SourceMod 1.12). The archives go into `server/left4dead2`, not the server root. `.tmp/` may hold optional add-ons and source snippets; it is not required for the base setup.
+
+```bash
+(
+  set -euo pipefail
+  for spec in 'mms.alliedmods.net/mmsdrop mmsource' 'sm.alliedmods.net/smdrop sourcemod'; do
+    read -r host project <<< "$spec"
+    base="https://$host/1.12"
+    archive=$(curl -fsSL "$base/$project-latest-linux")
+    curl -fsSL "$base/$archive" -o "$local_root/$archive"
+    tar -xzf "$local_root/$archive" -C "$local_root/server/left4dead2"
+  done
+)
+```
+
+### Build and launch
+
+Copy the local config and starter menu once. Use these copies rather than pointing the supervisor at the repo's `config/` and `mods/`: first launch can migrate `config/server.cfg` to `mods/cfg/server.cfg`. This setup loads the panel plugins without the deployment's optional add-ons.
+
+```bash
+mkdir -p "$local_root/data" "$local_root/config" "$local_root/mods/sourcemod/configs/panel_menus"
+cp -n config/{server.cfg,admins_simple.ini,host.txt,motd.txt} "$local_root/config/"
+cp -n mods/sourcemod/configs/panel_menus/rescue.txt "$local_root/mods/sourcemod/configs/panel_menus/"
+```
+
+Compile both plugins with SourceMod's bundled compiler. Repeat this block after changing either `.sp` file:
+
+```bash
+(
+  set -e
+  sm="$local_root/server/left4dead2/addons/sourcemod"
+  for plugin in l4d2_panel_bridge l4d2_panel_menus; do
+    "$sm/scripting/spcomp64" -i "$sm/scripting/include" \
+      -o "$sm/plugins/$plugin.smx" "$PWD/plugins/$plugin.sp"
+  done
+)
+```
+
+Build the frontend and supervisor with `make build`. Then run the supervisor in a dedicated terminal (`Ctrl+C` to stop it). Use a shell without `PANEL_OIDC_*` variables for Basic Auth. Both listeners bind only to loopback; the Steam anti-cheat and master-server listing are disabled for this local instance.
+
+```bash
+make build
+(
+  umask 077
+  export PANEL_ADDR=127.0.0.1:8080 PANEL_GAME_AUTOSTART=true
+  export SERVER_DIR="$local_root/server" MODS_DIR="$local_root/mods" CONFIG_DIR="$local_root/config"
+  export STATS_DB_PATH="$local_root/data/rankings.db"
+  export BIND_IP=127.0.0.1 PORT=27185 CLIENT_PORT=27186 SV_LAN=1
+  export EXTRA_ARGS='-console -insecure -nomaster'
+  export LD_LIBRARY_PATH="$SERVER_DIR/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  exec ./bin/l4d2-panel >> "$local_root/supervisor.log" 2>&1
+)
+```
+
+### Verify and iterate
+
+- Open [the local dashboard](http://127.0.0.1:8080), sign in as `admin`, and choose **Save and start** in the first-run setup. The password is `PANEL_PASSWORD` if set; otherwise use the newest generated password in `.dev/l4d2-local/supervisor.log`. Treat that log as private.
+- In the dashboard **Console**, run `meta list` and `sm plugins list`. Expect **SourceMod**, **L4D2 Panel Bridge**, and **L4D2 Panel Menus**. The stock `nextmap.smx` warning is expected on L4D2; it does not prevent the panel plugins from loading. The dashboard **Commands** catalog should populate once the bridge responds.
+- To join from the L4D2 client on the same machine, enter `connect 127.0.0.1:27185` in its developer console.
+- After recompiling, run `sm plugins reload l4d2_panel_menus` to reload the menu plugin. If changing the bridge's map/session tracking or changing the bridge protocol on either side, restart the game through the supervisor so the bridge starts with fresh map state. For other bridge changes, use `sm plugins reload l4d2_panel_bridge`.
+- After changing the Go supervisor or embedded frontend, run `make build` and restart the supervisor. If you launched it as the omp service `l4d2-local`, use `o2ctl services restart l4d2-local` instead of starting a second process on the same ports.
+- Follow the game output in the dashboard **Console** (and inspect `server/left4dead2/addons/sourcemod/logs/` under the local root for SourceMod errors). Follow supervisor output with `tail -f .dev/l4d2-local/supervisor.log`. The local SQLite database is `.dev/l4d2-local/data/rankings.db`; it is separate from Docker. `make clean` deletes `.dev/`, including the downloaded server and local data.
+
 ## Web Dashboard & Authentication
 
 - The dashboard is published on **localhost only**: `127.0.0.1:${PANEL_PORT:-8080}:8080` (`http://127.0.0.1:8080`).
